@@ -1,5 +1,5 @@
 name: Browser da casa
-version: "1.0.0"
+version: "1.0.1"
 slug: browser_casa
 description: Browser (Playwright MCP) que o Claude usa pela internet de casa, publicado com Tailscale Funnel e sem acesso a rede local
 arch:
