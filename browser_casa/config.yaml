@@ -1,0 +1,18 @@
+name: Browser da casa
+version: "1.0.0"
+slug: browser_casa
+description: Browser (Playwright MCP) que o Claude usa pela internet de casa, publicado com Tailscale Funnel e sem acesso a rede local
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+privileged:
+  - NET_ADMIN
+options:
+  tailscale_authkey: ""
+  hostname: browser-casa
+schema:
+  tailscale_authkey: password
+  hostname: str
