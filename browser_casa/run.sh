@@ -16,7 +16,8 @@ firewall() {
   iptables -F OUTPUT || return 1
   iptables -A OUTPUT -o lo -j ACCEPT
   iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-  for ns in $(awk '/^nameserver/{print $2}' /etc/resolv.conf | grep -v ':'); do
+  # DNS: os servidores do resolv.conf e o DNS interno do Home Assistant (o Docker reencaminha 127.0.0.11 para la)
+  for ns in $(awk '/^nameserver/{print $2}' /etc/resolv.conf | grep -v ':') 172.30.32.3; do
     iptables -A OUTPUT -d "$ns" -p udp --dport 53 -j ACCEPT
     iptables -A OUTPUT -d "$ns" -p tcp --dport 53 -j ACCEPT
   done
@@ -36,6 +37,10 @@ if ! firewall; then
   sleep 3600; exit 1
 fi
 echo "Firewall aplicada: rede local, tailnet e IPv6 bloqueados"
+echo "resolv.conf: $(grep nameserver /etc/resolv.conf | tr '\n' ' ')"
+if getent hosts example.com >/dev/null; then echo "Teste DNS: ok"; else echo "Teste DNS: FALHOU"; fi
+echo "Teste internet: HTTP $(curl -s -o /dev/null -m 10 -w '%{http_code}' https://example.com)"
+echo "Teste rede local (deve falhar): HTTP $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://192.168.1.1 || true)"
 
 # Tailscale (modo userspace) com Funnel para o proxy
 mkdir -p /data/ts
@@ -47,6 +52,9 @@ else
   timeout 20 $TS up --hostname="$HOST" || echo "AVISO: falta a tailscale_authkey nas opcoes"
 fi
 $TS funnel --bg http://127.0.0.1:8080 || echo "ERRO: Funnel falhou (confirma o nodeAttr funnel na politica do Tailscale)"
+sleep 5
+$TS funnel status || true
+$TS cert "$($TS status --json | jq -r '.Self.DNSName' | sed 's/\.$//')" >/dev/null 2>&1 && echo "Certificado HTTPS: ok" || { echo "Certificado HTTPS: FALHOU"; tail -n 15 /tmp/tailscaled.log; }
 DNS=$($TS status --json | jq -r '.Self.DNSName // ""' | sed 's/\.$//')
 echo "======================================================"
 echo "URL do conector: https://${DNS}/${SEG}/mcp"
