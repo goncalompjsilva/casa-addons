@@ -46,21 +46,26 @@ input::placeholder{color:var(--fraco)}
 .logos .f img{object-fit:contain;padding:16px}
 .f i{position:absolute;right:6px;bottom:6px;background:#000c;border-radius:5px;padding:2px 7px;font:600 .78rem system-ui}
 .hoje{margin:16px 0 0;max-width:620px}
-.pics{display:flex;gap:14px;align-items:flex-end}
-.pics a{display:block;min-width:0}
-.pics a:first-child{flex:0 1 120px}
-.pics a:last-child{flex:0 1 320px}
+.topo{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:16px}
+.topo .cena{border-radius:10px}
+.pics{display:flex;gap:14px;align-items:flex-start}
+.pics figure{min-width:0}
+.pics figure:first-child{flex:2 1 0}
+.pics figure:last-child{flex:5.33 1 0}
 .pics img{width:100%;border-radius:8px;background:var(--cartao);display:block}
-.pics a:first-child img{aspect-ratio:2/3;object-fit:cover}
-.pics a:last-child img{aspect-ratio:16/9;object-fit:cover}
-.pics a:hover img{filter:brightness(1.15)}
-.pics strong{display:block;margin-top:8px}
-.pics span{color:var(--fraco);font-size:.9rem;text-decoration:underline;text-underline-offset:3px}
-.abas{display:flex;gap:24px;border-bottom:1px solid var(--linha);margin:32px 0 16px}
+.pics figure:first-child img{aspect-ratio:2/3}
+.pics figure:last-child img{aspect-ratio:16/9}
+figcaption{color:var(--fraco);font-size:.9rem;margin-top:6px}
+@media(min-width:760px){.topo{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}}
+.abas{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--linha);margin:32px 0 16px}
 .abas button{padding:10px 2px;min-height:44px;font-size:1.05rem;color:var(--fraco);border-bottom:3px solid transparent;margin-bottom:-1px}
 .abas button[aria-selected=true]{color:var(--texto);border-color:var(--sel);font-weight:650}
 .linha{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.filtros{display:flex;gap:8px;margin:10px 0 14px}
+.filtros{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.escolher{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.posters.grelha{grid-template-columns:repeat(auto-fill,minmax(min(100%,104px),1fr))}
+.posters .f{aspect-ratio:2/3}
+.filtros .bt{padding:10px 12px;font-size:.93rem}
 .filtros button[aria-pressed=true]{background:var(--texto);color:#111;border-color:var(--texto)}
 .barra{position:fixed;inset:auto 0 0;background:#1d1d1df5;border-top:1px solid var(--linha);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 .barra div{max-width:1068px;margin:0 auto;display:flex;gap:12px;align-items:center;justify-content:space-between}
@@ -93,7 +98,8 @@ async function pedir(c, op) {
 }
 const enviar = (c, method, dados = {}) => pedir(c, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(dados) });
 const tipo = (x) => (x.tipo === 'tv' ? 'Série' : 'Filme');
-const NOMES = { fundos: ['fundo', 'fundos'], logos: ['logo', 'logos'] };
+const NOMES = { fundos: ['fundo', 'fundos'], logos: ['logo', 'logos'], posters: ['poster', 'posters'], landscapes: ['landscape', 'landscapes'] };
+const TITULOS = { fundos: 'Fundos', logos: 'Logos', posters: 'Posters', landscapes: 'Landscapes' };
 const conta = (n, q) => `${n} ${NOMES[q][n === 1 ? 0 : 1]}`;
 const ABAS = Object.keys(NOMES);
 const mudou = (q) => !!t && (sel[q].length !== t[q].escolhidos.length || sel[q].some((f, i) => f !== t[q].escolhidos[i]));
@@ -119,7 +125,7 @@ async function inicio() {
     f, saida,
     el('h2', {}, 'Os teus títulos'),
     estado.titulos.length ? el('div', { className: 'grelha larga' }, ...estado.titulos.map((x) => el('button', { className: 'meu', onclick: () => ir(x) }, cena(x.hoje, x.logo, 'w780'), el('strong', {}, x.nome), el('span', {}, ABAS.filter((q) => x[q]).map((q) => conta(x[q], q)).join(' · ')))))
-      : el('p', {}, 'Ainda não escolheste nenhum. Os títulos que não estiverem aqui usam o fundo e o logo normais do TMDB.'));
+      : el('p', {}, 'Ainda não escolheste nenhum. Os títulos que não estiverem aqui usam as imagens normais do TMDB.'));
   if (resultados) mostrar(resultados, saida);
 }
 async function procurar(q, saida) {
@@ -140,48 +146,55 @@ async function titulo(tp, id) {
   ecra.replaceChildren(voltar(), el('p', { className: 'aviso' }, 'A carregar as imagens…'));
   try { estado = estado || await pedir('estado'); const r = await pedir(`titulo/${tp}/${id}`); if (v !== vez) return; t = r; }
   catch (e) { if (v === vez) ecra.replaceChildren(voltar(), el('p', { className: 'aviso erro' }, e.message)); return; }
-  sel = { fundos: [...t.fundos.escolhidos], logos: [...t.logos.escolhidos] };
-  filtro = { fundos: t.fundos.lista.some((b) => !b.texto) ? 'melhor' : 'todos', logos: t.logos.lista.some((b) => b.ing) ? 'melhor' : 'todos' };
+  sel = Object.fromEntries(ABAS.map((q) => [q, [...t[q].escolhidos]]));
+  filtro = Object.fromEntries(ABAS.map((q) => [q, PREFERE[q].find((k) => t[q].lista.some(FILTROS[k][1])) || 'todos']));
   aba = 'fundos'; scrollTo(0, 0); desenhar();
 }
 const voltar = () => el('button', { className: 'bt', onclick: () => { location.hash = ''; } }, '← Voltar');
-// Nos fundos interessam os que nao tem texto; nos logos, os que estao em ingles.
-const FILTROS = { fundos: ['Sem texto', (b) => !b.texto], logos: ['Inglês', (b) => b.ing] };
-
-// Poster e landscape vivem no Pictorium: aqui so se mostram e abrem.
-function pictorium() {
-  const p = estado.pictorium;
-  if (!p) return null;
-  const carta = (forma, nome) => {
-    const i = el('img', { src: `${p.url}/api/poster/${t.tipo}/${t.tmdb}?u=${p.espaco}&live=1&shape=${forma}`, alt: '', loading: 'lazy' });
-    return el('a', { href: `${p.url}/u/${p.espaco}/configure?title=${t.tipo}:${t.tmdb}&shape=${forma}`, target: '_blank', rel: 'noopener' }, i, el('strong', {}, nome), el('span', {}, 'Mudar'));
-  };
-  return el('section', {}, el('h2', {}, 'Poster e landscape'), el('div', { className: 'pics' }, carta('poster', 'Poster'), carta('landscape', 'Landscape')),
-    el('p', { style: 'margin-top:12px;font-size:.9rem' }, 'Abrem no Pictorium. Se pedir a password, entra, volta aqui e toca outra vez.'));
+const FILTROS = { sem: ['Sem texto', (b) => !b.texto], ing: ['Inglês', (b) => b.ing], todos: ['Todos', () => true] };
+const PREFERE = { fundos: ['sem'], logos: ['ing'], posters: ['ing'], landscapes: ['sem'] };
+const visiveis = (q, k = filtro[q]) => t[q].lista.filter(FILTROS[k][1]);
+function legenda(q) {
+  const x = t[q], nome = NOMES[q][0], artigo = q === 'landscapes' ? 'a' : 'o', n = x.escolhidos.length;
+  if (n > 1) return `${conta(n, q)}, trocam todos os dias às ${estado.hora}h pela ordem dos números.`;
+  if (n) return `1 ${nome} escolhid${artigo}, sempre ${artigo} mesm${artigo}. Com ${artigo === 'a' ? 'duas' : 'dois'} ou mais, trocam todos os dias às ${estado.hora}h.`;
+  if (q === 'landscapes') return `Sem escolha, a landscape muda sozinha todos os dias entre as melhores do TMDB. Toca nas que queres para mandares tu.`;
+  return `Está a usar o ${nome} normal do TMDB. Toca nos que queres; com dois ou mais, trocam todos os dias às ${estado.hora}h.`;
 }
 function desenhar() {
-  const x = t[aba], [nomeF, passa] = FILTROS[aba], outro = aba === 'fundos' ? 'fundo' : 'logo';
-  const contas = { melhor: x.lista.filter(passa).length, todos: x.lista.length };
+  const x = t[aba], nome = NOMES[aba][0], artigo = aba === 'landscapes' ? 'a' : 'o';
+  const chips = Object.keys(FILTROS).filter((k) => k === 'todos' || visiveis(aba, k).length);
+  const posicao = document.querySelector('.abas')?.scrollLeft || 0;
   pintar(
     voltar(),
     el('h1', { style: 'margin-top:18px' }, t.nome, t.ano ? ` (${t.ano})` : ''),
-    el('div', { className: 'hoje', id: 'hoje' }),
-    pictorium(),
-    el('div', { className: 'abas', role: 'tablist' }, ...ABAS.map((q) => el('button', { role: 'tab', 'aria-selected': String(aba === q), onclick: () => { aba = q; desenhar(); } }, q === 'fundos' ? 'Fundos' : 'Logos'))),
-    el('p', { id: 'legenda' }, !x.hoje ? `Está a usar o ${outro} normal do TMDB. Toca nos que queres; com dois ou mais, trocam todos os dias às ${estado.hora}h.`
-      : x.escolhidos.length > 1 ? `${conta(x.escolhidos.length, aba)}, trocam todos os dias às ${estado.hora}h pela ordem dos números.` : `1 ${outro} escolhido, sempre o mesmo. Com dois ou mais, trocam todos os dias às ${estado.hora}h.`),
+    el('div', { className: 'topo', id: 'topo' }, el('div', { id: 'hoje' }), el('div', { className: 'pics' },
+      el('figure', {}, el('img', { id: 'vposter', alt: '' }), el('figcaption', {}, 'Poster')),
+      el('figure', {}, el('img', { id: 'vlandscape', alt: '' }), el('figcaption', {}, 'Landscape')))),
+    el('div', { className: 'abas', role: 'tablist' }, ...ABAS.map((q) => el('button', { role: 'tab', 'aria-selected': String(aba === q), onclick: () => { aba = q; desenhar(); } }, TITULOS[q]))),
+    el('p', { id: 'legenda' }, legenda(aba)),
     x.hoje ? el('div', { className: 'linha' },
       x.escolhidos.length > 1 ? el('button', { className: 'bt', onclick: seguinte }, 'Trocar já') : null,
-      el('button', { className: 'bt', onclick: () => { sel[aba] = []; marcar(); } }, `Voltar ao ${outro} normal`)) : null,
-    x.lista.length ? el('div', { className: 'filtros' }, ...[['melhor', nomeF], ['todos', 'Todos']].map(([k, n]) => el('button', { className: 'bt', 'aria-pressed': String(filtro[aba] === k), onclick: () => { filtro[aba] = k; desenhar(); } }, `${n} (${contas[k]})`))) : null,
+      el('button', { className: 'bt', onclick: () => { sel[aba] = []; marcar(); } }, `Voltar ${artigo === 'a' ? 'à' : 'ao'} ${nome} normal`)) : null,
+    x.lista.length ? el('div', { className: 'filtros' }, ...chips.map((k) => el('button', { className: 'bt', 'aria-pressed': String(filtro[aba] === k), onclick: () => { filtro[aba] = k; desenhar(); } }, `${FILTROS[k][0]} (${visiveis(aba, k).length})`))) : null,
+    x.lista.length ? el('div', { className: 'escolher' }, el('button', { className: 'bt', id: 'tudo', onclick: tudo })) : null,
     x.lista.length ? el('div', { className: `grelha ${aba}`, id: 'grelha' }) : el('p', { className: 'aviso' }, `O TMDB não tem ${NOMES[aba][1]} para este título.`));
-  $('#grelha')?.append(...x.lista.filter((b) => filtro[aba] === 'todos' || passa(b) || sel[aba].includes(b.f)).map((b, i) => {
-    const c = el('button', { className: 'f', 'aria-label': `${outro === 'fundo' ? 'Fundo' : 'Logo'} ${i + 1}${aba === 'fundos' && b.texto ? ', com texto' : ''}` }, img(b.f, 'w500'));
-    if (aba === 'fundos' && b.l >= 3840) c.append(el('i', {}, '4K'));
+  document.querySelector('.abas').scrollLeft = posicao;
+  document.querySelector('.abas [aria-selected=true]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const passa = FILTROS[filtro[aba]][1];
+  $('#grelha')?.append(...x.lista.filter((b) => passa(b) || sel[aba].includes(b.f)).map((b, i) => {
+    const c = el('button', { className: 'f', 'aria-label': `${TITULOS[aba].slice(0, -1)} ${i + 1}${aba !== 'logos' && b.texto ? ', com texto' : ''}` }, img(b.f, aba === 'posters' ? 'w342' : 'w500'));
+    if (/fundos|landscapes/.test(aba) && b.l >= 3840) c.append(el('i', {}, '4K'));
     c.dataset.f = b.f;
     c.onclick = () => { const s = sel[aba]; sel[aba] = s.includes(b.f) ? s.filter((y) => y !== b.f) : [...s, b.f]; marcar(b.f); };
     return c;
   }));
+  marcar();
+}
+// Junta as da categoria aberta as ja escolhidas; se ja la estiverem todas, tira-as.
+function tudo() {
+  const fs = visiveis(aba).map((b) => b.f);
+  sel[aba] = fs.every((f) => sel[aba].includes(f)) ? sel[aba].filter((f) => !fs.includes(f)) : [...new Set([...sel[aba], ...fs])];
   marcar();
 }
 // A imagem de topo mostra o que se ve hoje, ou a ultima escolha ainda por guardar.
@@ -192,14 +205,24 @@ function marcar(tocada) {
     c.querySelector('b')?.remove();
     if (n) c.append(el('b', {}, String(n)));
   }
+  const tl = visiveis(aba), todas = tl.length && tl.every((b) => sel[aba].includes(b.f));
+  if ($('#tudo')) $('#tudo').textContent = todas ? `Tirar todos (${tl.length})` : `Selecionar todos (${tl.length})`;
   const ver = (q) => !mudou(q) ? t[q].hoje || t[q].normal : q === aba && tocada && sel[q].includes(tocada) ? tocada : sel[q].includes(t[q].hoje) ? t[q].hoje : sel[q][0] || t[q].normal;
-  $('#hoje').replaceChildren(cena(ver('fundos'), ver('logos'), 'w1280', 'Como fica no Nuvio'));
+  const fundo = ver('fundos'), logo = ver('logos'), chave = `${fundo}|${logo}`;
+  if ($('#hoje').dataset.c !== chave) { $('#hoje').replaceChildren(cena(fundo, logo, 'w1280', 'Como fica no Nuvio')); $('#hoje').dataset.c = chave; }
+  // Poster e landscape vem ja desenhados pela app, com a ribbon e o logo.
+  for (const [forma, q] of [['poster', 'posters'], ['landscape', 'landscapes']]) {
+    const f = ver(q), b = f && t[q].lista.find((y) => y.f === f), i = $('#v' + forma);
+    const u = `api/ver/${t.tipo}/${t.tmdb}?${new URLSearchParams({ forma, img: f || '', texto: b?.texto ? '1' : '0', logo: forma === 'landscape' ? logo || '' : '' })}`;
+    if (i.dataset.u !== u) { i.src = u; i.dataset.u = u; }
+  }
   const novas = ABAS.filter(mudou);
   barra.hidden = !novas.length;
-  $('#conta').textContent = novas.map((q) => (sel[q].length ? conta(sel[q].length, q) : `${NOMES[q][0]} normal`)).join(' e ');
+  $('#conta').textContent = novas.map((q) => (sel[q].length ? conta(sel[q].length, q) : `${NOMES[q][0]} normal`)).join(', ');
 }
 async function guardar() {
   const b = $('#guardar'), x = t, novas = ABAS.filter(mudou), dados = Object.fromEntries(novas.map((q) => [q, [...sel[q]]]));
+  if (dados.landscapes) dados.comTexto = x.landscapes.lista.filter((y) => y.texto).map((y) => y.f);
   b.disabled = true; b.textContent = 'A guardar…';
   try {
     const r = await enviar(`escolha/${x.tipo}/${x.tmdb}`, 'PUT', dados);

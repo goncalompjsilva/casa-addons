@@ -1,15 +1,17 @@
-// Fundos de casa: fundos e logos. Um servidor publico que so entrega imagens (Tailscale Funnel)
+// Fundos de casa: fundos, logos, posters e landscapes. Um servidor publico que so entrega imagens (Tailscale Funnel)
 // e uma pagina de escolha que so abre dentro do Home Assistant (Ingress).
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const capas = require('./capas.js');
 
 const DADOS = process.env.DADOS || '/data';
 const lerJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const OPCOES = lerJson(path.join(DADOS, 'options.json'), {});
 const CHAVE = process.env.TMDB_KEY || OPCOES.tmdb_api_key || '';
-// Espaco do Pictorium (so o identificador, nao a password): posters e landscapes mudam-se la.
-const PICTORIUM = 'https://pictorium.elfhosted.com';
+// Espaco do Pictorium (so o identificador, nao a password): de la vem a lista do Top 20 para as ribbons.
+const PICTORIUM = process.env.PICTORIUM || 'https://pictorium.elfhosted.com';
 const ESPACO = /^[0-9a-f-]{36}$/i.exec((process.env.ESPACO || OPCOES.pictorium_uuid || '').trim())?.[0] || '';
 const SEG = process.env.SEGREDO || '';
 const API = process.env.TMDB_API || 'https://api.themoviedb.org/3';
@@ -20,14 +22,19 @@ const DIA = 86400000;
 const FICHEIRO = path.join(DADOS, 'escolhas.json');
 const PASTA = path.join(DADOS, 'imagens');
 const MAX_IMAGEM = 30 * 1024 * 1024;
-const MAX_ESCOLHAS = 60;
+const CAPAS = path.join(DADOS, 'capas');
+const MAX_CAPAS = 4000;          // cerca de 250 MB
+const MAX_ESCOLHAS = 600;
 const RE_IMAGEM = /^\/[A-Za-z0-9_-]{5,60}\.(jpg|jpeg|png)$/;
 // Cada lista de um titulo: tamanho a pedir ao TMDB, e campos com o dia em que comecou e o avanco.
 const LISTAS = {
   fundos: { tam: 'original', desde: 'desde', salto: 'salto' },
   logos: { tam: 'w1280', desde: 'logosDesde', salto: 'logosSalto' },
+  posters: { tam: 'w780', desde: 'postersDesde', salto: 'postersSalto' },
+  landscapes: { tam: 'w1280', desde: 'landscapesDesde', salto: 'landscapesSalto' },
 };
 fs.mkdirSync(PASTA, { recursive: true });
+fs.mkdirSync(CAPAS, { recursive: true });
 
 // ---------- escolhas ----------
 // Se o ficheiro existir mas estiver estragado, guarda-o a parte em vez de o apagar.
@@ -44,8 +51,13 @@ function guardar(novas) {
   fs.writeFileSync(FICHEIRO + '.tmp', JSON.stringify(novas, null, 1));
   fs.renameSync(FICHEIRO + '.tmp', FICHEIRO);
   escolhas = novas;
-  const usadas = new Set(Object.values(novas).flatMap((e) => [...e.fundos, ...(e.logos || [])].map((f) => f.slice(1))));
+}
+// Em disco ficam so as imagens de hoje: com muitas escolhidas, as outras vem quando chegar a vez delas.
+function arrumar() {
+  const usadas = new Set(Object.values(escolhas).flatMap((e) => ['fundos', 'logos'].map((q) => deHoje(e, q)?.slice(1))));
   for (const f of fs.readdirSync(PASTA)) if (!usadas.has(f) && !f.endsWith('.tmp')) fs.rm(path.join(PASTA, f), () => {});
+  const velhas = fs.readdirSync(CAPAS).map((f) => [f, fs.statSync(path.join(CAPAS, f)).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(MAX_CAPAS);
+  for (const [f] of velhas) fs.rm(path.join(CAPAS, f), () => {});
 }
 const agora = () => Date.now() + Number(process.env.AVANCO_MS || 0);
 // Numero do dia em Lisboa, a mudar as HORA_TROCA.
@@ -96,14 +108,19 @@ async function normal(tipo, ids) {
   const g = normais.get(chave);
   if (g && g.ate > Date.now()) return g.valor;
   let r = null;
-  const comLogos = { append_to_response: 'images', include_image_language: 'en,null,xx' };
+  const comLogos = { append_to_response: 'images,external_ids', include_image_language: 'en,null,xx', language: 'en-US' };
   if (ids.tmdb) r = await tmdb(`/${tipo}/${ids.tmdb}`, comLogos).catch((e) => { if (e.codigo === 404) return null; throw e; });
   if (!r && (ids.imdb || ids.tvdb)) {
     const f = await tmdb(`/find/${ids.imdb || ids.tvdb}`, { external_source: ids.imdb ? 'imdb_id' : 'tvdb_id' });
     r = (tipo === 'movie' ? f.movie_results : f.tv_results)?.[0] || null;
     if (r) r = await tmdb(`/${tipo}/${r.id}`, comLogos);
   }
-  const valor = r ? { tmdb: r.id, fundos: r.backdrop_path || null, logos: logoNormal(limpar(r.images?.logos || [])) } : null;
+  const valor = r ? {
+    tmdb: r.id, imdb: r.external_ids?.imdb_id || r.imdb_id || null,
+    fundos: r.backdrop_path || null, logos: logoNormal(limpar(r.images?.logos || [])), posters: r.poster_path || null,
+    // As landscapes normais rodam todos os dias entre as mais votadas sem texto.
+    semTexto: limpar(r.images?.backdrops || []).filter((b) => !b.texto).slice(0, 10).map((b) => b.f),
+  } : null;
   if (normais.size > 3000) normais.delete(normais.keys().next().value);
   normais.set(chave, { valor, ate: Date.now() + (valor ? 24 : 1) * 3600000 });
   return valor;
@@ -127,8 +144,73 @@ function imagem(fundo, qual) {
   return p;
 }
 
+// ---------- Top 20 (a mesma lista da fila Top 20 Today) ----------
+let topo = { movie: new Map(), tv: new Map(), lido: 0 };
+async function lerTopo() {
+  if (!ESPACO) return;
+  try {
+    const novo = { lido: Date.now() };
+    for (const [tipo, c] of [['movie', 'movie/pictorium-jw-movies'], ['tv', 'series/pictorium-jw-series']]) {
+      const r = await fetch(`${PICTORIUM}/u/${ESPACO}/catalog/${c}.json`, { signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error(`resposta ${r.status}`);
+      const lista = (await r.json()).metas || [];
+      if (!lista.length) throw new Error('lista vazia');
+      novo[tipo] = new Map(lista.slice(0, 20).map((m, i) => [m.id, i + 1]));
+    }
+    topo = novo;
+  } catch (e) {
+    console.log(`${new Date().toISOString()} Top 20 indisponivel: ${e.message}`);
+    // Uma lista com mais de um dia ja nao e "Today".
+    if (Date.now() - topo.lido > DIA) topo = { movie: new Map(), tv: new Map(), lido: topo.lido };
+  }
+}
+
+// ---------- posters e landscapes desenhados ----------
+// Escolhe o que vai na capa; "assinatura" muda sempre que a imagem final tiver de mudar.
+function receita(forma, tipo, n, e, trocas = {}) {
+  const qual = forma === 'poster' ? 'posters' : 'landscapes';
+  const roda = n.semTexto.length ? n.semTexto[((dia() % n.semTexto.length) + n.semTexto.length) % n.semTexto.length] : n.fundos;
+  const imagem = trocas.imagem || deHoje(e, qual) || (forma === 'poster' ? n.posters : roda);
+  if (!imagem) return null;
+  // Uma landscape que ja traz o titulo escrito nao leva o logo por cima.
+  const comTexto = trocas.imagem ? trocas.texto : (e?.comTexto || []).includes(imagem);
+  const logo = forma === 'landscape' && !comTexto ? trocas.logo || deHoje(e, 'logos') || n.logos : null;
+  const top = topo[tipo].get(n.imdb) || topo[tipo].get(`tmdb:${n.tmdb}`) || 0;
+  const assinatura = crypto.createHash('sha1').update([capas.VERSAO, forma, imagem, logo, top].join('|')).digest('hex').slice(0, 24);
+  return { forma, imagem, logo, top, assinatura };
+}
+const buscar = async (tam, f) => {
+  const r = await fetch(`${IMG}/${tam}${f}`, { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`imagem ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+};
+// No maximo 3 desenhos ao mesmo tempo, para o Raspberry nao ficar preso.
+let ativos = 0; const fila = [];
+const vez = async (f) => {
+  if (ativos >= 3) await new Promise((ok) => fila.push(ok)); else ativos += 1;
+  try { return await f(); } finally { const p = fila.shift(); if (p) p(); else ativos -= 1; }
+};
+const aDesenhar = new Map();
+async function capa(x) {
+  const destino = path.join(CAPAS, `${x.assinatura}.webp`);
+  const guardada = await fs.promises.readFile(destino).catch(() => null);
+  if (guardada) return guardada;
+  if (!aDesenhar.has(destino)) {
+    aDesenhar.set(destino, (async () => {
+      const [imagem, logo] = await Promise.all([buscar(x.forma === 'poster' ? 'w780' : 'w1280', x.imagem), x.logo ? buscar('w500', x.logo).catch(() => null) : null]);
+      const b = await vez(() => capas.desenhar({ ...x, imagem, logo }));
+      // Sem o logo pedido, serve-se mas nao se guarda: da proxima vez tenta outra vez.
+      if (x.logo && !logo) return b;
+      await fs.promises.writeFile(`${destino}.tmp`, b);
+      await fs.promises.rename(`${destino}.tmp`, destino);
+      return b;
+    })().finally(() => aDesenhar.delete(destino)));
+  }
+  return aDesenhar.get(destino);
+}
+
 // ---------- servidor publico: so imagens ----------
-const RE_PEDIDO = /^\/(fundo|logo)\/([a-z.]{2,20})\/(tt\d{5,12})?_(\d{1,10})?_(\d{1,10})?\.(?:jpg|png)$/i;
+const RE_PEDIDO = /^\/(fundo|logo|poster|landscape|square)\/([a-z.]{2,20})\/(tt\d{5,12})?_(\d{1,10})?_(\d{1,10})?\.(?:jpg|png|webp)$/i;
 const publico = http.createServer(async (req, res) => {
   const fim = (c) => { if (!res.headersSent) res.writeHead(c, { 'cache-control': 'no-store' }); res.end(); };
   try {
@@ -141,6 +223,18 @@ const publico = http.createServer(async (req, res) => {
     const ids = { imdb: m[3], tmdb: m[4] && Number(m[4]), tvdb: m[5] && Number(m[5]) };
     const e = (ids.tmdb && escolhas[`${tipo}:${ids.tmdb}`])
       || Object.values(escolhas).find((x) => x.tipo === tipo && ((ids.imdb && x.imdb === ids.imdb) || (ids.tvdb && x.tvdb === ids.tvdb)));
+    const forma = m[1].toLowerCase();
+    if (forma === 'square') return fim(404); // o Nuvio usa entao a capa dele
+    if (forma === 'poster' || forma === 'landscape') {
+      const n = await normal(tipo, ids);
+      const x = n && receita(forma, tipo, n, e || escolhas[`${tipo}:${n.tmdb}`]);
+      if (!x) return fim(404);
+      const cab = { etag: `"${x.assinatura}"`, 'cache-control': 'public, no-cache' };
+      if ((req.headers['if-none-match'] || '').includes(cab.etag)) { res.writeHead(304, cab); return res.end(); }
+      const b = await capa(x);
+      res.writeHead(200, { ...cab, 'content-type': 'image/webp', 'content-length': b.length });
+      return res.end(b);
+    }
     let img = deHoje(e, qual), escolhida = !!img;
     if (!img) {
       const n = await normal(tipo, ids);
@@ -177,20 +271,20 @@ const publico = http.createServer(async (req, res) => {
 
 // ---------- pagina de escolha: so pelo Home Assistant ----------
 const PAGINA = fs.readFileSync(path.join(__dirname, 'pagina.html'));
-const resumo = (e) => ({ tipo: e.tipo, tmdb: e.tmdb, nome: e.nome, ano: e.ano, fundos: e.fundos.length, logos: (e.logos || []).length, hoje: deHoje(e, 'fundos') || e.normal || null, logo: deHoje(e, 'logos') });
+const resumo = (e) => ({ tipo: e.tipo, tmdb: e.tmdb, nome: e.nome, ano: e.ano, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, (e[q] || []).length])), hoje: deHoje(e, 'fundos') || e.normal || null, logo: deHoje(e, 'logos') });
 const corpo = (req) => new Promise((ok, mal) => {
   let t = '';
-  req.on('data', (c) => { t += c; if (t.length > 20000) { mal(Object.assign(new Error('Pedido demasiado grande.'), { codigo: 413 })); req.destroy(); } });
+  req.on('data', (c) => { t += c; if (t.length > 200000) { mal(Object.assign(new Error('Pedido demasiado grande.'), { codigo: 413 })); req.destroy(); } });
   req.on('end', () => { try { ok(JSON.parse(t || '{}')); } catch { mal(Object.assign(new Error('Pedido inválido.'), { codigo: 400 })); } });
   req.on('error', mal);
 });
 // Descarrega ja as imagens de hoje, para o primeiro pedido nao esperar.
-const adiantar = (e) => { for (const q of Object.keys(LISTAS)) { const f = deHoje(e, q); if (f) imagem(f, q).catch(() => {}); } };
+const adiantar = (e) => { for (const q of ['fundos', 'logos']) { const f = deHoje(e, q); if (f) imagem(f, q).catch(() => {}); } };
 async function api(req, u) {
   const [, , acao, tipo, id] = u.pathname.split('/');
   const chave = `${tipo}:${id}`;
   if (acao === 'estado' && req.method === 'GET') {
-    return { chave: !!CHAVE, img: IMG, hora: HORA_TROCA, pictorium: ESPACO && { url: PICTORIUM, espaco: ESPACO }, titulos: Object.values(escolhas).sort((a, b) => a.nome.localeCompare(b.nome)).map(resumo) };
+    return { chave: !!CHAVE, img: IMG, hora: HORA_TROCA, titulos: Object.values(escolhas).sort((a, b) => a.nome.localeCompare(b.nome)).map(resumo) };
   }
   if (acao === 'procurar' && req.method === 'GET') {
     const q = (u.searchParams.get('q') || '').trim().slice(0, 100);
@@ -200,11 +294,21 @@ async function api(req, u) {
       .map((x) => ({ tipo: x.media_type, tmdb: x.id, nome: x.name || x.title, ano: (x.first_air_date || x.release_date || '').slice(0, 4), poster: x.poster_path }));
   }
   if (!/^(tv|movie)$/.test(tipo || '') || !/^\d{1,10}$/.test(id || '')) throw Object.assign(new Error('Não encontrado.'), { codigo: 404 });
+  // Pre-visualizacao de um poster ou landscape, com a ribbon e o logo.
+  if (acao === 'ver' && req.method === 'GET') {
+    const forma = u.searchParams.get('forma'), imagem = u.searchParams.get('img') || '', logo = u.searchParams.get('logo') || '';
+    const n = /^(poster|landscape)$/.test(forma || '') && await normal(tipo, { tmdb: Number(id) });
+    if (!n || (imagem && !RE_IMAGEM.test(imagem)) || (logo && !RE_IMAGEM.test(logo))) throw Object.assign(new Error('Não encontrado.'), { codigo: 404 });
+    const x = receita(forma, tipo, n, escolhas[chave], { imagem, texto: u.searchParams.get('texto') === '1', logo });
+    if (!x) throw Object.assign(new Error('Sem imagem.'), { codigo: 404 });
+    return capa(x);
+  }
   if (acao === 'titulo' && req.method === 'GET') {
     // Em alguns titulos o pedido simples so traz as imagens em ingles; as sem texto pedem-se a parte.
-    const [r, mais] = await Promise.all([
+    const [r, mais, ing] = await Promise.all([
       tmdb(`/${tipo}/${id}`, { append_to_response: 'images' }),
       tmdb(`/${tipo}/${id}/images`, { include_image_language: 'null,xx,en,pt' }).catch(() => ({})),
+      tmdb(`/${tipo}/${id}`, { language: 'en-US' }).catch(() => ({})),
     ]);
     const e = escolhas[chave];
     const juntar = (campo, qual, daCasa) => {
@@ -217,13 +321,15 @@ async function api(req, u) {
       }
       // Uma imagem ja escolhida continua a aparecer mesmo que o TMDB a retire.
       const escolhidos = e?.[qual] || [];
-      for (const f of escolhidos) if (!lista.some((b) => b.f === f)) lista.unshift({ f, texto: false, ing: true, l: 0 });
+      for (const f of escolhidos) if (!lista.some((b) => b.f === f)) lista.unshift({ f, texto: qual === 'landscapes' && (e.comTexto || []).includes(f), ing: true, l: 0 });
       return { lista, normal, escolhidos, hoje: deHoje(e, qual) };
     };
     return {
       tipo, tmdb: r.id, nome: r.name || r.title, ano: (r.first_air_date || r.release_date || '').slice(0, 4),
       fundos: juntar('backdrops', 'fundos', () => r.backdrop_path),
       logos: juntar('logos', 'logos', logoNormal),
+      posters: juntar('posters', 'posters', () => ing.poster_path || r.poster_path),
+      landscapes: { ...juntar('backdrops', 'landscapes', () => r.backdrop_path), normal: null },
     };
   }
   if (acao === 'escolha' && req.method === 'PUT') {
@@ -232,7 +338,7 @@ async function api(req, u) {
     if (!quais.length || !quais.every((q) => Array.isArray(dados[q]) && dados[q].length <= MAX_ESCOLHAS && dados[q].every((f) => typeof f === 'string' && RE_IMAGEM.test(f)))) throw Object.assign(new Error(`Escolhe até ${MAX_ESCOLHAS} imagens.`), { codigo: 400 });
     let base = escolhas[chave];
     if (!base) {
-      if (quais.every((q) => !dados[q].length)) return { ok: true, fundos: null, logos: null };
+      if (quais.every((q) => !dados[q].length)) return { ok: true, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, null])) };
       const r = await tmdb(`/${tipo}/${id}`, { append_to_response: 'external_ids', language: 'en-US' });
       base = { tipo, tmdb: r.id, imdb: r.external_ids?.imdb_id || r.imdb_id || null, tvdb: r.external_ids?.tvdb_id || null, nome: r.name || r.title, ano: (r.first_air_date || r.release_date || '').slice(0, 4), normal: r.backdrop_path || null, fundos: [] };
       base = escolhas[chave] || base;
@@ -245,11 +351,12 @@ async function api(req, u) {
       e[c.desde] = dia();
       e[q] = unicos;
     }
+    if (dados.landscapes) e.comTexto = (Array.isArray(dados.comTexto) ? dados.comTexto : []).filter((f) => e.landscapes.includes(f));
     const novas = { ...escolhas, [chave]: e };
-    if (!e.fundos.length && !e.logos?.length) delete novas[chave];
+    if (!Object.keys(LISTAS).some((q) => e[q]?.length)) delete novas[chave];
     guardar(novas);
     adiantar(e);
-    return { ok: true, fundos: deHoje(e, 'fundos'), logos: deHoje(e, 'logos') };
+    return { ok: true, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, deHoje(e, q)])) };
   }
   if (acao === 'seguinte' && req.method === 'POST') {
     const { qual } = await corpo(req);
@@ -265,13 +372,16 @@ async function api(req, u) {
 const PERMITIDOS = new Set((process.env.INGRESS_DE || '172.30.32.2').split(','));
 const privado = http.createServer(async (req, res) => {
   const responder = (c, t, b) => {
-    res.writeHead(c, { 'content-type': t, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src ${new URL(IMG).origin} ${PICTORIUM} data:` });
+    res.writeHead(c, { 'content-type': t, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' ${new URL(IMG).origin} data:` });
     res.end(b);
   };
   if (!PERMITIDOS.has((req.socket.remoteAddress || '').replace('::ffff:', ''))) return responder(403, 'text/plain; charset=utf-8', 'Abre esta página pelo Home Assistant.');
   try {
     const u = new URL(req.url.replace(/^\/+/, '/'), 'http://x');
-    if (u.pathname.startsWith('/api/')) return responder(200, 'application/json', JSON.stringify(await api(req, u)));
+    if (u.pathname.startsWith('/api/')) {
+      const r = await api(req, u);
+      return Buffer.isBuffer(r) ? responder(200, 'image/webp', r) : responder(200, 'application/json', JSON.stringify(r));
+    }
     if (u.pathname === '/') return responder(200, 'text/html; charset=utf-8', PAGINA);
     responder(404, 'text/plain', '');
   } catch (e) {
@@ -281,7 +391,7 @@ const privado = http.createServer(async (req, res) => {
 });
 
 // Prepara de hora a hora as imagens do dia, para a troca nao fazer esperar.
-const preparar = () => Object.values(escolhas).forEach(adiantar);
+const preparar = () => { Object.values(escolhas).forEach(adiantar); arrumar(); lerTopo(); };
 publico.listen(Number(process.env.PORTA || 8080), '127.0.0.1', () => console.log('Imagens prontas'));
 privado.listen(Number(process.env.PORTA_PAGINA || 8099), () => console.log('Pagina de escolha pronta (abre-a no Home Assistant, em Fundos)'));
 preparar();

@@ -56,6 +56,8 @@ echo "Endereco para o campo Background URL Pattern no AIOMetadata:"
 echo "https://${DNS}/${SEG}/fundo/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.jpg"
 echo "E para o campo Logo URL Pattern:"
 echo "https://${DNS}/${SEG}/logo/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.png"
+echo "E para o Custom Poster Source do Nuvio:"
+echo "https://${DNS}/${SEG}/{shape}/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.webp"
 echo "======================================================"
 
 export SEGREDO="$SEG"
