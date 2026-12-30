@@ -118,8 +118,13 @@ const publico = http.createServer(async (req, res) => {
       e = n && escolhas[`${tipo}:${n.tmdb}`];
       if (!e) {
         if (!n || !n.fundo) return fim(404);
-        res.writeHead(302, { location: `${IMG}/original${n.fundo}`, 'cache-control': 'no-cache' });
-        return res.end();
+        const cabN = { etag: `"${n.fundo.slice(1).replace(/\W/g, '')}"`, 'cache-control': 'public, max-age=300' };
+        if ((req.headers['if-none-match'] || '').includes(cabN.etag)) { res.writeHead(304, cabN); return res.end(); }
+        const r = await fetch(`${IMG}/original${n.fundo}`, { signal: AbortSignal.timeout(20000) });
+        if (!r.ok) return fim(404);
+        const b = Buffer.from(await r.arrayBuffer());
+        res.writeHead(200, { ...cabN, 'content-type': r.headers.get('content-type') || 'image/jpeg', 'content-length': b.length });
+        return res.end(b);
       }
     }
     const fundo = fundoDeHoje(e);
