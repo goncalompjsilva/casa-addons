@@ -118,7 +118,7 @@ const publico = http.createServer(async (req, res) => {
       e = n && escolhas[`${tipo}:${n.tmdb}`];
       if (!e) {
         if (!n || !n.fundo) return fim(404);
-        const cabN = { etag: `"${n.fundo.slice(1).replace(/\W/g, '')}"`, 'cache-control': 'public, max-age=300' };
+        const cabN = { etag: `"${n.fundo.slice(1).replace(/\W/g, '')}"`, 'cache-control': 'public, no-cache' };
         if ((req.headers['if-none-match'] || '').includes(cabN.etag)) { res.writeHead(304, cabN); return res.end(); }
         const r = await fetch(`${IMG}/original${n.fundo}`, { signal: AbortSignal.timeout(20000) });
         if (!r.ok) return fim(404);
@@ -129,8 +129,8 @@ const publico = http.createServer(async (req, res) => {
     }
     const fundo = fundoDeHoje(e);
     const etag = `"${fundo.slice(1).replace(/\W/g, '')}"`;
-    // Validade curta: uma troca chega aos aparelhos em minutos, nao no dia seguinte.
-    const cab = { etag, 'cache-control': 'public, max-age=300' };
+    // Os aparelhos perguntam sempre se mudou; se nao mudou, a resposta e so um 304.
+    const cab = { etag, 'cache-control': 'public, no-cache' };
     if ((req.headers['if-none-match'] || '').includes(etag)) { res.writeHead(304, cab); return res.end(); }
     const f = await imagem(fundo);
     const { size } = await fs.promises.stat(f);
