@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fundos</title>
+<style>
+:root{color-scheme:dark;--fundo:#121212;--cartao:#1d1d1d;--linha:#333;--texto:#f1f1f1;--fraco:#a8a8a8;--sel:#f5c518;--sobre:#161200;--erro:#ff9c8f}
+*{box-sizing:border-box;margin:0}
+body{background:var(--fundo);color:var(--texto);font:16px/1.45 system-ui,-apple-system,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 130px}
+h1{font-size:1.6rem;line-height:1.2;text-wrap:balance}
+h2{font-size:1.05rem;margin:28px 0 12px}
+p{color:var(--fraco);max-width:60ch}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+:focus-visible{outline:3px solid var(--sel);outline-offset:2px}
+.bt{border:1px solid var(--linha);border-radius:10px;padding:11px 16px;min-height:44px}
+.bt:hover{background:var(--cartao)}
+.pr{background:var(--sel);color:var(--sobre);border-color:var(--sel);font-weight:650}
+.pr:hover{background:#ffd640}
+.bt:disabled{opacity:.45;cursor:default}
+form{display:flex;gap:8px;margin-top:16px}
+input[type=search]{flex:1;min-width:0;background:var(--cartao);border:1px solid var(--linha);border-radius:10px;padding:11px 14px;min-height:44px}
+input::placeholder{color:var(--fraco)}
+.lista{list-style:none;padding:0;border-top:1px solid var(--linha)}
+.lista button{display:flex;gap:14px;align-items:center;width:100%;text-align:left;padding:10px 4px;border-bottom:1px solid var(--linha)}
+.lista button:hover{background:var(--cartao)}
+.lista img,.lista .vazio{width:46px;height:69px;object-fit:cover;border-radius:5px;background:var(--cartao);flex:none}
+.lista span{display:block;color:var(--fraco);font-size:.9rem}
+.grelha{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:10px}
+.larga{grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:18px}
+.meu{text-align:left;display:block;width:100%}
+.meu img,.hoje img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:var(--cartao);display:block}
+.meu strong{display:block;margin-top:8px}
+.meu span{color:var(--fraco);font-size:.9rem}
+.f{position:relative;display:block;width:100%;border-radius:8px;overflow:hidden;background:var(--cartao);aspect-ratio:16/9}
+.f img{width:100%;height:100%;object-fit:cover;display:block}
+.f[aria-pressed=true]{box-shadow:0 0 0 3px var(--fundo),0 0 0 6px var(--sel)}
+.f b{position:absolute;top:6px;left:6px;min-width:28px;height:28px;padding:0 7px;border-radius:14px;background:var(--sel);color:var(--sobre);display:grid;place-items:center;font-size:.9rem;font-variant-numeric:tabular-nums}
+.f i{position:absolute;right:6px;bottom:6px;background:#000c;border-radius:5px;padding:2px 7px;font:600 .78rem system-ui}
+.hoje{margin:16px 0 0;max-width:620px}
+.hoje p{margin:8px 0 0}
+.linha{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.filtros{display:flex;gap:8px;margin:10px 0 14px}
+.filtros button[aria-pressed=true]{background:var(--texto);color:#111;border-color:var(--texto)}
+.barra{position:fixed;inset:auto 0 0;background:#1d1d1df5;border-top:1px solid var(--linha);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+.barra div{max-width:1068px;margin:0 auto;display:flex;gap:12px;align-items:center;justify-content:space-between}
+.barra p{color:var(--texto);font-size:.95rem}
+.aviso{margin-top:16px;border:1px solid var(--linha);border-radius:10px;padding:12px 14px;color:var(--texto)}
+.erro{color:var(--erro)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main id="ecra" aria-live="polite"></main>
+<div class="barra" id="barra" hidden><div><p id="conta"></p><button class="bt pr" id="guardar">Guardar</button></div></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const ecra = $('#ecra'), barra = $('#barra');
+let estado = null, t = null, sel = [], filtro = 'sem', ultima = '', resultados = null, vez = 0;
+const el = (nome, props = {}, ...filhos) => {
+  const e = document.createElement(nome);
+  for (const [k, v] of Object.entries(props)) k in e && k !== 'list' ? e[k] = v : e.setAttribute(k, v);
+  e.append(...filhos.filter((f) => f != null)); return e;
+};
+const pintar = (...f) => ecra.replaceChildren(...f.filter((x) => x != null));
+const img = (f, tam, alt = '') => el('img', { src: `${estado.img}/${tam}${f}`, alt, loading: 'lazy' });
+async function pedir(c, op) {
+  let r, j;
+  try { r = await fetch('api/' + c, op); j = await r.json(); }
+  catch { throw new Error('Não consegui falar com a app. Vê se está ligada no Home Assistant.'); }
+  if (!r.ok) throw new Error(j.erro || 'Algo correu mal. Tenta outra vez.');
+  return j;
+}
+const enviar = (c, method, dados = {}) => pedir(c, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(dados) });
+const tipo = (x) => (x.tipo === 'tv' ? 'Série' : 'Filme');
+const quantos = (n) => (n === 1 ? '1 fundo, sempre o mesmo' : `${n} fundos, troca a cada 24 horas`);
+const mudou = () => t && (sel.length !== t.escolhidos.length || sel.some((f, i) => f !== t.escolhidos[i]));
+
+async function inicio() {
+  const v = ++vez; t = null; barra.hidden = true;
+  try { estado = await pedir('estado'); } catch (e) { if (v === vez) ecra.replaceChildren(el('h1', {}, 'Fundos'), el('p', { className: 'aviso erro' }, e.message), el('div', { className: 'linha' }, el('button', { className: 'bt', onclick: inicio }, 'Tentar outra vez'))); return; }
+  if (v !== vez) return;
+  const caixa = el('input', { type: 'search', placeholder: 'Dexter, The Mentalist…', value: ultima, 'aria-label': 'Procurar série ou filme', enterKeyHint: 'search' });
+  const saida = el('div');
+  const f = el('form', { onsubmit: (ev) => { ev.preventDefault(); caixa.blur(); procurar(caixa.value.trim(), saida); } }, caixa, el('button', { className: 'bt pr' }, 'Procurar'));
+  caixa.oninput = () => { if (!caixa.value) { ultima = ''; resultados = null; saida.replaceChildren(); } };
+  pintar(
+    el('h1', {}, 'Fundos'),
+    el('p', {}, 'Procura uma série ou filme e escolhe os fundos que queres ver no Nuvio.'),
+    estado.chave ? null : el('p', { className: 'aviso' }, 'Falta a chave do TMDB. No Home Assistant, abre a app Fundos de casa, vai a Configuração, preenche tmdb_api_key e reinicia a app.'),
+    f, saida,
+    el('h2', {}, 'Os teus títulos'),
+    estado.titulos.length ? el('div', { className: 'grelha larga' }, ...estado.titulos.map((x) => el('button', { className: 'meu', onclick: () => ir(x) }, img(x.hoje, 'w780'), el('strong', {}, x.nome), el('span', {}, quantos(x.fundos.length)))))
+      : el('p', {}, 'Ainda não escolheste nenhum. Os títulos que não estiverem aqui usam o fundo normal.'));
+  if (resultados) mostrar(resultados, saida);
+}
+async function procurar(q, saida) {
+  if (!q) return;
+  ultima = q; saida.replaceChildren(el('p', { className: 'aviso' }, 'A procurar…'));
+  try { const r = await pedir('procurar?q=' + encodeURIComponent(q)); if (ultima !== q) return; resultados = r; mostrar(r, saida); }
+  catch (e) { saida.replaceChildren(el('p', { className: 'aviso erro' }, e.message)); }
+}
+function mostrar(r, saida) {
+  saida.replaceChildren(el('h2', {}, 'Resultados'), r.length ? el('ul', { className: 'lista' }, ...r.map((x) => el('li', {}, el('button', { onclick: () => ir(x) },
+    x.poster ? img(x.poster, 'w154') : el('div', { className: 'vazio' }), el('div', {}, x.nome, el('span', {}, [tipo(x), x.ano].filter(Boolean).join(' · ')))))))
+    : el('p', {}, `Não encontrei nada para “${ultima}”. Experimenta o título em inglês.`));
+}
+const ir = (x) => { location.hash = `${x.tipo}/${x.tmdb}`; };
+
+async function titulo(tp, id) {
+  const v = ++vez; barra.hidden = true; t = null;
+  ecra.replaceChildren(voltar(), el('p', { className: 'aviso' }, 'A carregar os fundos…'));
+  try { estado = estado || await pedir('estado'); const r = await pedir(`titulo/${tp}/${id}`); if (v !== vez) return; t = r; }
+  catch (e) { if (v === vez) ecra.replaceChildren(voltar(), el('p', { className: 'aviso erro' }, e.message)); return; }
+  sel = [...t.escolhidos];
+  filtro = t.lista.some((b) => !b.texto) ? 'sem' : 'todos';
+  scrollTo(0, 0); desenhar();
+}
+const voltar = () => el('button', { className: 'bt', onclick: () => { location.hash = ''; } }, '← Voltar');
+function desenhar() {
+  const atual = t.hoje || t.normal;
+  const conta = { sem: t.lista.filter((b) => !b.texto).length, todos: t.lista.length };
+  pintar(
+    voltar(),
+    el('h1', { style: 'margin-top:18px' }, t.nome, t.ano ? ` (${t.ano})` : ''),
+    el('div', { className: 'hoje' }, atual ? img(atual, 'w1280', 'Fundo de hoje') : null,
+      el('p', { id: 'legenda' }, t.hoje ? `Fundo de hoje. ${t.escolhidos.length > 1 ? `Troca todos os dias às ${estado.hora}h.` : ''}` : 'Fundo normal do TMDB. Ainda não escolheste nenhum.'),
+      t.hoje ? el('div', { className: 'linha' },
+        t.escolhidos.length > 1 ? el('button', { className: 'bt', onclick: seguinte }, 'Trocar já') : null,
+        el('button', { className: 'bt', onclick: () => { sel = []; guardar(); } }, 'Voltar ao fundo normal')) : null),
+    el('h2', {}, 'Escolhe os fundos'),
+    el('p', {}, 'Toca nos que queres. Com dois ou mais, vão trocando pela ordem dos números.'),
+    el('div', { className: 'filtros' }, ...[['sem', 'Sem texto'], ['todos', 'Todos']].map(([k, n]) => el('button', { className: 'bt', 'aria-pressed': String(filtro === k), onclick: () => { filtro = k; desenhar(); } }, `${n} (${conta[k]})`))),
+    t.lista.length ? el('div', { className: 'grelha', id: 'grelha' }) : el('p', {}, 'O TMDB não tem fundos para este título.'));
+  const g = $('#grelha');
+  if (g) g.append(...t.lista.filter((b) => filtro === 'todos' || !b.texto || sel.includes(b.f)).map((b, i) => {
+    const c = el('button', { className: 'f', 'aria-label': `Fundo ${i + 1}${b.texto ? ', com texto' : ''}` }, img(b.f, 'w500'));
+    if (b.l >= 3840) c.append(el('i', {}, '4K'));
+    c.dataset.f = b.f;
+    c.onclick = () => { sel = sel.includes(b.f) ? sel.filter((x) => x !== b.f) : [...sel, b.f]; marcar(); };
+    return c;
+  }));
+  marcar();
+}
+function marcar() {
+  for (const c of document.querySelectorAll('.f')) {
+    const n = sel.indexOf(c.dataset.f) + 1;
+    c.setAttribute('aria-pressed', String(n > 0));
+    c.querySelector('b')?.remove();
+    if (n) c.append(el('b', {}, String(n)));
+  }
+  barra.hidden = !mudou();
+  $('#conta').textContent = sel.length ? quantos(sel.length) : 'Nenhum escolhido, volta ao fundo normal';
+}
+async function guardar() {
+  const b = $('#guardar'), x = t; b.disabled = true; b.textContent = 'A guardar…';
+  try { const r = await enviar(`escolha/${x.tipo}/${x.tmdb}`, 'PUT', { fundos: sel }); if (t !== x) return; t.escolhidos = [...sel]; t.hoje = r.hoje; desenhar(); }
+  catch (e) { if (t === x) { barra.hidden = false; $('#conta').textContent = e.message; } }
+  finally { b.disabled = false; b.textContent = 'Guardar'; }
+}
+async function seguinte(ev) {
+  const x = t; ev.target.disabled = true;
+  try { const r = await enviar(`seguinte/${x.tipo}/${x.tmdb}`, 'POST'); if (t !== x) return; const s = sel; t.hoje = r.hoje; desenhar(); sel = s; marcar(); }
+  catch (e) { if (t === x) { $('#legenda').textContent = e.message; ev.target.disabled = false; } }
+}
+$('#guardar').onclick = guardar;
+const rota = () => { const m = /^#(tv|movie)\/(\d+)$/.exec(location.hash); m ? titulo(m[1], m[2]) : inicio(); };
+addEventListener('hashchange', rota);
+rota();
+</script>
+</body>
+</html>
