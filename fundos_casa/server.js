@@ -428,6 +428,8 @@ function ligarEmCasa() {
 // ---------- pagina de escolha: so pelo Home Assistant ----------
 const PAGINA = fs.readFileSync(path.join(__dirname, 'pagina.html'));
 const resumo = (e) => ({ tipo: e.tipo, tmdb: e.tmdb, nome: e.nome, ano: e.ano, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, (e[q] || []).length])), hoje: deHoje(e, 'fundos') || e.normal || null, logo: deHoje(e, 'logos') });
+// Quando foi alterado; os guardados antes da 1.8 so sabem o dia.
+const mexido = (e) => e.mexido || Math.max(0, ...Object.values(LISTAS).map((c) => e[c.desde] || 0)) * DIA;
 // Com o logo e o fundo normais onde nao ha escolha.
 async function resumoCompleto(e) {
   const r = resumo(e), n = r.logo && deHoje(e, 'fundos') ? null : await normal(e.tipo, { tmdb: e.tmdb }).catch(() => null);
@@ -445,7 +447,7 @@ async function api(req, u) {
   const [, , acao, tipo, id] = u.pathname.split('/');
   const chave = `${tipo}:${id}`;
   if (acao === 'estado' && req.method === 'GET') {
-    return { chave: !!CHAVE, img: IMG, hora: HORA_TROCA, titulos: await Promise.all(Object.values(escolhas).sort((a, b) => a.nome.localeCompare(b.nome)).map(resumoCompleto)) };
+    return { chave: !!CHAVE, img: IMG, hora: HORA_TROCA, titulos: await Promise.all(Object.values(escolhas).sort((a, b) => mexido(b) - mexido(a) || a.nome.localeCompare(b.nome)).map(resumoCompleto)) };
   }
   if (acao === 'procurar' && req.method === 'GET') {
     const q = (u.searchParams.get('q') || '').trim().slice(0, 100);
@@ -506,7 +508,7 @@ async function api(req, u) {
       base = { tipo, tmdb: r.id, imdb: r.external_ids?.imdb_id || r.imdb_id || null, tvdb: r.external_ids?.tvdb_id || null, nome: r.name || r.title, ano: (r.first_air_date || r.release_date || '').slice(0, 4), normal: r.backdrop_path || null, fundos: [], v: 2 };
       base = escolhas[chave] || base;
     }
-    const e = { ...base };
+    const e = { ...base, mexido: Date.now() };
     for (const q of quais) {
       // Se a imagem de hoje continuar escolhida, fica ate a proxima troca.
       e[q] = ordemNova(base, q, dados[q]);
