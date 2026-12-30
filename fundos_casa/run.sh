@@ -61,6 +61,8 @@ echo "E para o campo Logo URL Pattern:"
 echo "https://${DNS}/${SEG}/logo/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.png"
 echo "E para o Custom Poster Source do Nuvio:"
 echo "https://${DNS}:8443/${SEG}/{shape}/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.webp"
+echo "E na TV, so dentro de casa (troca IP pelo do Raspberry):"
+echo "http://IP:8480/${SEG}/{shape}/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.webp"
 echo "======================================================"
 
 export SEGREDO="$SEG"

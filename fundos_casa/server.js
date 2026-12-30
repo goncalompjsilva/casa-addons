@@ -453,7 +453,7 @@ const privado = http.createServer(async (req, res) => {
 
 // Prepara de hora a hora as imagens do dia, para a troca nao fazer esperar.
 const preparar = () => { Object.values(escolhas).forEach(adiantar); arrumar(); lerTopo().then(antecipar); ligarEmCasa(); };
-publico.listen(Number(process.env.PORTA || 8080), '127.0.0.1', () => console.log('Imagens prontas'));
+publico.listen(Number(process.env.PORTA || 8080), () => console.log('Imagens prontas'));
 privado.listen(Number(process.env.PORTA_PAGINA || 8099), () => console.log('Pagina de escolha pronta (abre-a no Home Assistant, em Fundos)'));
 preparar();
 setInterval(preparar, 3600000).unref();
