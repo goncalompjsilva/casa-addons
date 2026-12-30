@@ -54,6 +54,8 @@ $TS cert "$DNS" >/dev/null 2>&1 && echo "Certificado HTTPS: ok" || { echo "Certi
 echo "======================================================"
 echo "Endereco para o campo Background URL Pattern no AIOMetadata:"
 echo "https://${DNS}/${SEG}/fundo/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.jpg"
+echo "E para o campo Logo URL Pattern:"
+echo "https://${DNS}/${SEG}/logo/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.png"
 echo "======================================================"
 
 export SEGREDO="$SEG"
