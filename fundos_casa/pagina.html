@@ -59,7 +59,7 @@ input::placeholder{color:var(--fraco)}
 .f[aria-pressed=true]{box-shadow:0 0 0 3px var(--fundo),0 0 0 6px var(--sel)}
 .f b{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:50%;background:var(--sel);color:var(--sobre);display:grid;place-items:center}
 .f b svg{width:16px;height:16px;stroke-width:3}
-.f em{position:absolute;right:6px;top:6px;background:var(--verde);color:#04170e;border-radius:6px;padding:2px 8px;font:650 .78rem system-ui}
+.f em{position:absolute;left:6px;bottom:6px;background:var(--verde);color:#04170e;border-radius:6px;padding:2px 8px;font:650 .78rem system-ui}
 .logos .f{background:#2b2b2b}
 .logos .f img{object-fit:contain;padding:16px}
 .f i{position:absolute;right:6px;bottom:6px;background:#000c;border-radius:5px;padding:2px 7px;font:600 .78rem system-ui}
@@ -259,7 +259,7 @@ function marcar(tocada) {
     c.setAttribute('aria-pressed', String(n));
     c.querySelector('b')?.remove(); c.querySelector('em')?.remove();
     if (n) c.append(el('b', {}, icone('certo')));
-    if (c.dataset.f === (t[aba].hoje || t[aba].normal)) c.append(el('em', {}, 'Hoje'));
+    if (c.dataset.f === (t[aba].hoje || t[aba].normal)) c.append(el('em', {}, 'Selecionado'));
   }
   const tl = visiveis(aba), todas = tl.length && tl.every((b) => sel[aba].includes(b.f));
   $('#tudo')?.replaceChildren(icone(todas ? 'tirar' : 'tudo'), todas ? 'Tirar todos' : 'Selecionar todos');
