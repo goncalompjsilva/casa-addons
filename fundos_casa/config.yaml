@@ -1,5 +1,5 @@
 name: Fundos de casa
-version: "1.2.0"
+version: "1.3.0"
 slug: fundos_casa
 description: Escolhe os fundos, logos, posters e landscapes dos filmes e series do Nuvio e troca entre eles a cada 24 horas
 arch:
@@ -10,6 +10,10 @@ startup: application
 boot: auto
 ingress: true
 ingress_port: 8099
+ports:
+  8443/tcp: 8443
+ports_description:
+  8443/tcp: Capas para os aparelhos de casa (so imagens)
 panel_icon: mdi:image-multiple
 panel_title: Fundos
 privileged:

@@ -1,6 +1,7 @@
 // Fundos de casa: fundos, logos, posters e landscapes. Um servidor publico que so entrega imagens (Tailscale Funnel)
 // e uma pagina de escolha que so abre dentro do Home Assistant (Ingress).
 const http = require('http');
+const http2 = require('http2');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -101,12 +102,21 @@ const limpar = (lista) => {
 // O mesmo criterio do Nuvio: primeiro em ingles, depois sem lingua, depois o que houver.
 const logoNormal = (lista) => (lista.find((b) => b.ing) || lista.find((b) => !b.texto) || lista[0])?.f || null;
 
-// Imagens normais do TMDB para um titulo sem escolha, guardadas em memoria.
-const normais = new Map();
-async function normal(tipo, ids) {
+// Imagens normais do TMDB para um titulo sem escolha. Guardadas em disco, para sobreviverem a um reinicio.
+const NORMAIS = path.join(DADOS, 'normais.json');
+const normais = new Map(Object.entries(lerJson(NORMAIS, {})));
+const aLer = new Map();
+function normal(tipo, ids) {
   const chave = `${tipo}|${ids.imdb || ''}|${ids.tmdb || ''}|${ids.tvdb || ''}`;
   const g = normais.get(chave);
-  if (g && g.ate > Date.now()) return g.valor;
+  if (g && g.ate > Date.now()) return Promise.resolve(g.valor);
+  if (!aLer.has(chave)) aLer.set(chave, lerNormal(tipo, ids).finally(() => aLer.delete(chave)));
+  // Ja passou o prazo: serve o que ha e atualiza por tras.
+  if (g?.valor) { aLer.get(chave).catch(() => {}); return Promise.resolve(g.valor); }
+  return aLer.get(chave);
+}
+async function lerNormal(tipo, ids) {
+  const chave = `${tipo}|${ids.imdb || ''}|${ids.tmdb || ''}|${ids.tvdb || ''}`;
   let r = null;
   const comLogos = { append_to_response: 'images,external_ids', include_image_language: 'en,null,xx', language: 'en-US' };
   if (ids.tmdb) r = await tmdb(`/${tipo}/${ids.tmdb}`, comLogos).catch((e) => { if (e.codigo === 404) return null; throw e; });
@@ -121,8 +131,9 @@ async function normal(tipo, ids) {
     // As landscapes normais rodam todos os dias entre as mais votadas sem texto.
     semTexto: limpar(r.images?.backdrops || []).filter((b) => !b.texto).slice(0, 10).map((b) => b.f),
   } : null;
+  const antes = normais.get(chave);
   if (normais.size > 3000) normais.delete(normais.keys().next().value);
-  normais.set(chave, { valor, ate: Date.now() + (valor ? 24 : 1) * 3600000 });
+  normais.set(chave, { ...antes, valor, ate: Date.now() + (valor ? 24 : 1) * 3600000 });
   return valor;
 }
 
@@ -209,9 +220,43 @@ async function capa(x) {
   return aDesenhar.get(destino);
 }
 
+// Lembra as capas pedidas nos ultimos dias e desenha-as antes de alguem as pedir outra vez.
+function vista(tipo, ids, forma) {
+  const g = normais.get(`${tipo}|${ids.imdb || ''}|${ids.tmdb || ''}|${ids.tvdb || ''}`);
+  if (g) g[forma] = Date.now();
+  aGravar ||= setTimeout(() => { aGravar = null; gravarNormais(); }, Number(process.env.ESPERA || 30000));
+}
+let aGravar = null;
+function gravarNormais() {
+  try { fs.writeFileSync(`${NORMAIS}.tmp`, JSON.stringify(Object.fromEntries(normais))); fs.renameSync(`${NORMAIS}.tmp`, NORMAIS); }
+  catch (e) { console.log(`Nao gravei a lista de capas: ${e.message}`); }
+}
+let aAntecipar = false;
+async function antecipar() {
+  if (aAntecipar) return;
+  aAntecipar = true;
+  let novas = 0;
+  try {
+    for (const [chave, g] of [...normais]) {
+      const [tipo, imdb, tmdbId, tvdb] = chave.split('|');
+      const formas = ['poster', 'landscape'].filter((f) => g[f] > Date.now() - 7 * DIA);
+      if (!formas.length) continue;
+      const ids = { imdb: imdb || undefined, tmdb: Number(tmdbId) || undefined, tvdb: Number(tvdb) || undefined };
+      const n = await normal(tipo, ids).catch(() => null);
+      for (const f of formas) {
+        const x = n && receita(f, tipo, n, escolhas[`${tipo}:${n.tmdb}`]);
+        if (!x || fs.existsSync(path.join(CAPAS, `${x.assinatura}.webp`))) continue;
+        await capa(x).then(() => { novas += 1; }, () => {});
+      }
+    }
+    gravarNormais();
+  } catch (e) { console.log(`${new Date().toISOString()} antecipar: ${e.message}`); } finally { aAntecipar = false; }
+  if (novas) console.log(`${new Date().toISOString()} ${novas} capas desenhadas com antecedencia`);
+}
+
 // ---------- servidor publico: so imagens ----------
 const RE_PEDIDO = /^\/(fundo|logo|poster|landscape|square)\/([a-z.]{2,20})\/(tt\d{5,12})?_(\d{1,10})?_(\d{1,10})?\.(?:jpg|png|webp)$/i;
-const publico = http.createServer(async (req, res) => {
+const imagens = async (req, res) => {
   const fim = (c) => { if (!res.headersSent) res.writeHead(c, { 'cache-control': 'no-store' }); res.end(); };
   try {
     if (!SEG || !req.url.startsWith(`/${SEG}/`)) return fim(404);
@@ -229,6 +274,7 @@ const publico = http.createServer(async (req, res) => {
       const n = await normal(tipo, ids);
       const x = n && receita(forma, tipo, n, e || escolhas[`${tipo}:${n.tmdb}`]);
       if (!x) return fim(404);
+      vista(tipo, ids, forma);
       const cab = { etag: `"${x.assinatura}"`, 'cache-control': 'public, no-cache' };
       if ((req.headers['if-none-match'] || '').includes(cab.etag)) { res.writeHead(304, cab); return res.end(); }
       const b = await capa(x);
@@ -267,7 +313,21 @@ const publico = http.createServer(async (req, res) => {
     console.log(`${new Date().toISOString()} imagem indisponivel: ${err.message}`);
     fim(404);
   }
-});
+};
+const publico = http.createServer(imagens);
+// Em casa os aparelhos ligam-se diretos ao Raspberry, com o mesmo endereco e o mesmo certificado.
+const [CERT, CHAVE_TLS] = [process.env.CERT || '/data/tls.crt', process.env.CERT_KEY || '/data/tls.key'];
+const lerCert = () => ({ cert: fs.readFileSync(CERT), key: fs.readFileSync(CHAVE_TLS) });
+let emCasa = null;
+function ligarEmCasa() {
+  try {
+    if (emCasa) { emCasa.setSecureContext(lerCert()); return; }
+    emCasa = http2.createSecureServer({ ...lerCert(), allowHTTP1: true }, imagens);
+    emCasa.on('error', (e) => console.log(`Ligacao em casa: ${e.message}`));
+    emCasa.on('sessionError', () => {});
+    emCasa.listen(Number(process.env.PORTA_CASA || 8443), () => console.log('Ligacao direta em casa pronta'));
+  } catch (e) { console.log(`Sem ligacao direta em casa: ${e.message}`); }
+}
 
 // ---------- pagina de escolha: so pelo Home Assistant ----------
 const PAGINA = fs.readFileSync(path.join(__dirname, 'pagina.html'));
@@ -356,6 +416,7 @@ async function api(req, u) {
     if (!Object.keys(LISTAS).some((q) => e[q]?.length)) delete novas[chave];
     guardar(novas);
     adiantar(e);
+    antecipar();
     return { ok: true, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, deHoje(e, q)])) };
   }
   if (acao === 'seguinte' && req.method === 'POST') {
@@ -391,8 +452,9 @@ const privado = http.createServer(async (req, res) => {
 });
 
 // Prepara de hora a hora as imagens do dia, para a troca nao fazer esperar.
-const preparar = () => { Object.values(escolhas).forEach(adiantar); arrumar(); lerTopo(); };
+const preparar = () => { Object.values(escolhas).forEach(adiantar); arrumar(); lerTopo().then(antecipar); ligarEmCasa(); };
 publico.listen(Number(process.env.PORTA || 8080), '127.0.0.1', () => console.log('Imagens prontas'));
 privado.listen(Number(process.env.PORTA_PAGINA || 8099), () => console.log('Pagina de escolha pronta (abre-a no Home Assistant, em Fundos)'));
 preparar();
 setInterval(preparar, 3600000).unref();
+setInterval(antecipar, 600000).unref();   // apanha a troca das 4h em poucos minutos

@@ -47,17 +47,20 @@ if [ -n "$KEY" ]; then
 else
   timeout 20 $TS up --hostname="$HOST" >/dev/null 2>&1 || echo "AVISO: falta a tailscale_authkey nas opcoes"
 fi
+$TS funnel --bg --https=8443 http://127.0.0.1:8080 >/dev/null || echo "ERRO: Funnel 8443 falhou"
 $TS funnel --bg http://127.0.0.1:8080 || echo "ERRO: Funnel falhou (confirma o nodeAttr funnel na politica do Tailscale)"
 sleep 5
 DNS=$($TS status --json | jq -r '.Self.DNSName // ""' | sed 's/\.$//')
-$TS cert "$DNS" >/dev/null 2>&1 && echo "Certificado HTTPS: ok" || { echo "Certificado HTTPS: FALHOU"; tail -n 15 /tmp/tailscaled.log; }
+renovar() { $TS cert --cert-file /data/tls.crt --key-file /data/tls.key "$DNS" >/dev/null 2>&1; }
+( while sleep 43200; do renovar; done ) &
+renovar && echo "Certificado HTTPS: ok" || { echo "Certificado HTTPS: FALHOU"; tail -n 15 /tmp/tailscaled.log; }
 echo "======================================================"
 echo "Endereco para o campo Background URL Pattern no AIOMetadata:"
 echo "https://${DNS}/${SEG}/fundo/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.jpg"
 echo "E para o campo Logo URL Pattern:"
 echo "https://${DNS}/${SEG}/logo/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.png"
 echo "E para o Custom Poster Source do Nuvio:"
-echo "https://${DNS}/${SEG}/{shape}/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.webp"
+echo "https://${DNS}:8443/${SEG}/{shape}/{type}/{imdb_id?}_{tmdb_id?}_{tvdb_id?}.webp"
 echo "======================================================"
 
 export SEGREDO="$SEG"
