@@ -40,16 +40,21 @@ input::placeholder{color:var(--fraco)}
 .lista span{display:block;color:var(--fraco);font-size:.9rem}
 .grelha{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:15px}
 .larga{grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:24px 20px}
-.meu{text-align:left;display:block;width:100%}
+.alvo{position:absolute;z-index:2;inset:0}
+.alvo.l{z-index:3;inset:auto auto 8% 5%;width:42%;height:32%}
+.trio button:focus-visible,.pics button:focus-visible,.alvo:focus-visible{outline-offset:-3px}
+.pics button{display:block;width:100%}
 .caixa{position:relative}
 .lixo{flex:none;width:44px;height:44px;margin-right:-10px;border-radius:8px;display:grid;place-items:center;color:var(--fraco);transition:color .15s}
 .lixo:hover{color:var(--sel)}
 .nome{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
 .nome strong{font-size:1.05rem}
+.nome button:first-child{min-height:44px;text-align:left}
 .trio{display:grid;grid-template:repeat(2,minmax(0,1fr))/minmax(0,.762fr) minmax(0,1fr);gap:6px;border-radius:8px;overflow:hidden}
-.trio>img:first-child{grid-row:1/3;min-height:0;width:100%;height:100%;object-fit:cover;background:var(--cartao);display:block}
+.trio>button{min-height:0;overflow:hidden}
+.trio>button:first-child{grid-row:1/3}
+.trio>button img{width:100%;height:100%;object-fit:cover;background:var(--cartao);display:block}
 .trio .cena{border-radius:0;aspect-ratio:auto;min-height:0}
-.trio .terra{width:100%;height:100%;min-height:0;object-fit:cover;background:var(--cartao);display:block}
 .trio{aspect-ratio:1.574}
 .lixo svg{width:20px;height:20px}
 .certeza{position:absolute;z-index:3;inset:0;background:#1d1d1df7;border-radius:8px;padding:16px;display:flex;flex-direction:column;justify-content:center;gap:14px}
@@ -139,14 +144,16 @@ const emUso = (q) => (q === 'landscapes' && !t[q].escolhidos.length ? t[q].adequ
 const igual = (a, b) => a.length === b.length && a.every((f) => b.includes(f));
 const deAuto = (q) => q === 'landscapes' && (!sel[q].length || igual(sel[q], t[q].adequados));
 const mudou = (q) => !!t && (deAuto(q) ? t[q].escolhidos.length > 0 : !igual(sel[q], emUso(q)));
-const cena = (fundo, logo, tam, alt = '') => {
+// vai(menu): o que fazer ao clicar no fundo ou no logo.
+const cena = (fundo, logo, tam, alt = '', vai) => {
   const c = el('div', { className: 'cena' });
   if (fundo) { const i = img(fundo, tam, alt); i.className = 'fd'; c.append(i); }
   if (logo) { const i = img(logo, 'w500', alt && 'Logo'); i.className = 'lg'; c.append(i); }
+  if (vai) c.append(el('button', { className: 'alvo', 'aria-label': 'Backgrounds', onclick: () => vai('fundos') }), logo ? el('button', { className: 'alvo l', 'aria-label': 'Logos', onclick: () => vai('logos') }) : '');
   return c;
 };
 
-const desenhada = (x, forma) => { const i = el('img', { src: `api/ver/${x.tipo}/${x.tmdb}?forma=${forma}`, alt: '', loading: 'lazy' }); if (forma === 'landscape') i.className = 'terra'; return i; };
+const desenhada = (x, forma) => el('button', { onclick: () => ir(x, forma + 's') }, el('img', { src: `api/ver/${x.tipo}/${x.tmdb}?forma=${forma}`, alt: TITULOS[forma + 's'], loading: 'lazy' }));
 async function inicio() {
   const v = ++vez; t = null; barra.hidden = true; ecra.style.minHeight = '';
   try { estado = await pedir('estado'); } catch (e) { if (v === vez) ecra.replaceChildren(el('h1', {}, 'Fundos'), el('p', { className: 'aviso erro' }, e.message), el('div', { className: 'linha' }, el('button', { className: 'bt', onclick: inicio }, 'Tentar outra vez'))); return; }
@@ -160,8 +167,8 @@ async function inicio() {
     estado.chave ? null : el('p', { className: 'aviso' }, 'Falta a chave do TMDB. No Home Assistant, abre a app Fundos de casa, vai a Configuração, preenche tmdb_api_key e reinicia a app.'),
     f, saida,
     estado.titulos.length ? el('div', { className: 'grelha larga', style: 'margin-top:28px' }, ...estado.titulos.map((x) => {
-      const c = el('div', { className: 'caixa' }, el('button', { className: 'meu', onclick: () => ir(x) }, el('div', { className: 'trio' }, desenhada(x, 'poster'), cena(x.hoje, x.logo, 'w780'), desenhada(x, 'landscape'))),
-        el('div', { className: 'nome' }, el('strong', {}, x.nome)));
+      const c = el('div', { className: 'caixa' }, el('div', { className: 'trio' }, desenhada(x, 'poster'), cena(x.hoje, x.logo, 'w780', '', (q) => ir(x, q)), desenhada(x, 'landscape')),
+        el('div', { className: 'nome' }, el('button', { onclick: () => ir(x) }, el('strong', {}, x.nome))));
       c.lastChild.append(el('button', { className: 'lixo', 'aria-label': `Apagar as escolhas de ${x.nome}`, onclick: () => apagar(x, c) }, icone('lixo')));
       return c;
     }))
@@ -190,16 +197,17 @@ function mostrar(r, saida) {
     x.poster ? img(x.poster, 'w154') : el('div', { className: 'vazio' }), el('div', {}, x.nome, el('span', {}, [tipo(x), x.ano].filter(Boolean).join(' · ')))))))
     : el('p', {}, `Não encontrei nada para “${ultima}”. Experimenta o título em inglês.`));
 }
-const ir = (x) => { location.hash = `${x.tipo}/${x.tmdb}`; };
+const ir = (x, q) => { location.hash = `${x.tipo}/${x.tmdb}${q ? '/' + q : ''}`; };
+const abrir = (q) => { aba = q; desenhar(); };
 
-async function titulo(tp, id) {
+async function titulo(tp, id, q) {
   const v = ++vez; barra.hidden = true; t = null;
   ecra.replaceChildren(voltar(), el('p', { className: 'aviso' }, 'A carregar as imagens…'));
   try { estado = estado || await pedir('estado'); const r = await pedir(`titulo/${tp}/${id}`); if (v !== vez) return; t = r; }
   catch (e) { if (v === vez) ecra.replaceChildren(voltar(), el('p', { className: 'aviso erro' }, e.message)); return; }
   sel = Object.fromEntries(ABAS.map((q) => [q, [...emUso(q)]]));
   filtro = Object.fromEntries(ABAS.map((q) => [q, PREFERE[q].find((k) => t[q].lista.some(FILTROS[k][1])) || 'todos']));
-  aba = 'posters'; scrollTo(0, 0); montar(); desenhar();
+  aba = ABAS.includes(q) ? q : 'posters'; scrollTo(0, 0); montar(); desenhar();
 }
 const voltar = () => el('button', { className: 'atras', onclick: () => { location.hash = ''; } }, icone('atras'), 'Voltar');
 const FILTROS = { adq: ['Melhores', (b) => t.landscapes.adequados.includes(b.f)], sem: ['Sem texto', (b) => !b.texto], ing: ['Inglês', (b) => b.ing], todos: ['Todos', () => true] };
@@ -219,8 +227,8 @@ function montar() {
     voltar(),
     el('h1', { style: 'margin-top:6px' }, t.nome, t.ano ? ` (${t.ano})` : ''),
     el('div', { className: 'topo', id: 'topo' }, el('div', { id: 'hoje' }), el('div', { className: 'pics' },
-      el('figure', {}, el('img', { id: 'vposter', alt: 'Poster' })),
-      el('figure', {}, el('img', { id: 'vlandscape', alt: 'Landscape' })))),
+      el('figure', {}, el('button', { onclick: () => abrir('posters') }, el('img', { id: 'vposter', alt: 'Posters' }))),
+      el('figure', {}, el('button', { onclick: () => abrir('landscapes') }, el('img', { id: 'vlandscape', alt: 'Landscapes' }))))),
     el('div', { id: 'corpo' }));
 }
 function desenhar() {
@@ -229,7 +237,7 @@ function desenhar() {
   const posicao = document.querySelector('.abas')?.scrollLeft || 0, y = scrollY;
   ecra.style.minHeight = `${y + innerHeight}px`; // para a pagina nao encolher e saltar
   $('#corpo').replaceChildren(...[
-    el('div', { className: 'abas', role: 'tablist' }, ...ABAS.map((q) => el('button', { role: 'tab', 'aria-selected': String(aba === q), onclick: () => { aba = q; desenhar(); } }, TITULOS[q]))),
+    el('div', { className: 'abas', role: 'tablist' }, ...ABAS.map((q) => el('button', { role: 'tab', 'aria-selected': String(aba === q), onclick: () => abrir(q) }, TITULOS[q]))),
     el('p', { id: 'legenda' }, legenda(aba)),
     x.lista.length ? el('div', { className: 'linha' },
       el('button', { className: 'ac', id: 'tudo', onclick: tudo }),
@@ -271,7 +279,7 @@ function marcar(tocada) {
   if (aba === 'landscapes' && $('#normal')) $('#normal').hidden = igual(sel.landscapes, t.landscapes.adequados);
   const ver = (q) => deAuto(q) ? t[q].normal : !mudou(q) ? t[q].hoje || t[q].normal : q === aba && tocada && sel[q].includes(tocada) ? tocada : sel[q].includes(t[q].hoje) ? t[q].hoje : sel[q][0] || t[q].normal;
   const fundo = ver('fundos'), logo = ver('logos'), chave = `${fundo}|${logo}`;
-  if ($('#hoje').dataset.c !== chave) { $('#hoje').replaceChildren(cena(fundo, logo, 'w1280', 'Como fica no Nuvio')); $('#hoje').dataset.c = chave; }
+  if ($('#hoje').dataset.c !== chave) { $('#hoje').replaceChildren(cena(fundo, logo, 'w1280', 'Como fica no Nuvio', abrir)); $('#hoje').dataset.c = chave; }
   // Poster e landscape vem ja desenhados pela app, com a ribbon e o logo.
   for (const [forma, q] of [['poster', 'posters'], ['landscape', 'landscapes']]) {
     const f = ver(q), b = f && t[q].lista.find((y) => y.f === f), i = $('#v' + forma);
@@ -300,7 +308,7 @@ async function seguinte(ev) {
   catch (e) { if (t === x) { $('#legenda').textContent = e.message; ev.target.disabled = false; } }
 }
 $('#guardar').onclick = guardar;
-const rota = () => { const m = /^#(tv|movie)\/(\d+)$/.exec(location.hash); m ? titulo(m[1], m[2]) : inicio(); };
+const rota = () => { const m = /^#(tv|movie)\/(\d+)(?:\/(\w+))?$/.exec(location.hash); m ? titulo(m[1], m[2], m[3]) : inicio(); };
 addEventListener('hashchange', rota);
 rota();
 </script>
