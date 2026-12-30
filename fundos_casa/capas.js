@@ -78,4 +78,61 @@ async function desenhar({ forma, imagem, logo, top }) {
   if (top) camadas.push({ input: Buffer.from(ribbon(forma === 'poster' ? 106 : 95, top)), left: 0, top: 0 });
   return sharp(base).composite(camadas).webp({ quality: 84, effort: 2 }).toBuffer();
 }
-module.exports = { desenhar, VERSAO };
+
+// Nota de 0 a 1: quanto o logo se le bem por cima desta imagem. Adaptado do "best fit" do Pictorium:
+// zona do logo lisa (35%), contraste com o logo (30%), pouco detalhe (25%), sem pele/caras por tras, e desconto se houver texto.
+const limite = (v) => Math.min(1, Math.max(0, v));
+const luz = (d, i) => 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+async function prepararLogo(logo) {
+  const [w, h] = TELA.landscape, p = await posto(logo, w, h);
+  const { data, info } = await sharp(p.input).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  return { data, w: info.width, h: info.height, x: p.left, y: p.top };
+}
+function pele(r, g, b) {
+  const max = Math.max(r, g, b), dif = max - Math.min(r, g, b);
+  if (max < 38 || !dif || dif / max < 0.12) return false;
+  const c = max === r ? ((g - b) / dif) * 60 : max === g ? ((b - r) / dif) * 60 + 120 : ((r - g) / dif) * 60 + 240;
+  return (c < 0 ? c + 360 : c) < 55 || (c < 0 ? c + 360 : c) > 335;
+}
+async function nota(imagem, l) {
+  const [W, H] = TELA.landscape;
+  const { data } = await sharp(imagem).resize(W, H, { fit: 'cover' }).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const x0 = Math.max(0, l.x - 24), y0 = Math.max(0, l.y - 24), x1 = Math.min(W, l.x + l.w + 24), y1 = Math.min(H, l.y + l.h + 24);
+  let n = 0, soma = 0, quad = 0, arestas = 0, lisos = 0, carne = 0, linhas = 0, alternam = 0, antes = null;
+  for (let y = y0; y < y1; y++) {
+    let claros = 0, escuros = 0;
+    for (let x = x0; x < x1; x++) {
+      const i = (y * W + x) * 3, v = luz(data, i);
+      n += 1; soma += v; quad += v * v;
+      if (v > 180) claros += 1; else if (v < 60) escuros += 1;
+      if (pele(data[i], data[i + 1], data[i + 2])) carne += 1;
+      if (x + 1 < x1 && y + 1 < y1) {
+        const d = Math.abs(v - luz(data, i + 3));
+        arestas += d + Math.abs(v - luz(data, i + W * 3)); if (d < 5) lisos += 1;
+      }
+    }
+    if ((y - y0) % 4 === 0) {
+      const min = (x1 - x0) * 0.3; linhas += 1;
+      if (antes && ((claros > min && antes[1] > min) || (escuros > min && antes[0] > min))) alternam += 1;
+      antes = [claros, escuros];
+    }
+  }
+  const desvio = Math.sqrt(Math.max(0, quad / n - (soma / n) ** 2)), aresta = arestas / (2 * n);
+  let tinta = 0, conta = 0, fraca = 0;
+  for (let y = 0; y < l.h; y++) for (let x = 0; x < l.w; x++) {
+    const m = (y * l.w + x) * 4, a = l.data[m + 3], px = l.x + x, py = l.y + y;
+    if (a <= 32 || px >= W || py >= H) continue;
+    const i = (py * W + px) * 3;
+    const d = (a / 255) * Math.sqrt(0.3 * (l.data[m] - data[i]) ** 2 + 0.59 * (l.data[m + 1] - data[i + 1]) ** 2 + 0.11 * (l.data[m + 2] - data[i + 2]) ** 2) / 255;
+    tinta += d; conta += 1; if (d < 0.15) fraca += 1;
+  }
+  let contraste = conta ? limite((tinta / conta) * 1.8) : 0.5;
+  const parte = conta ? fraca / conta : 0;
+  if (parte > 0.35) contraste *= 1 - (parte - 0.35) / 0.65;
+  const lisa = limite(1 - limite(desvio / 80) - (carne / n > 0.08 ? (carne / n) * 0.6 : 0)), detalhe = 1 - limite(aresta / 60);
+  let r = (lisa * 0.35 + contraste * 0.3 + detalhe * 0.25 + 0.1) * Math.min(1, contraste * 2.5 + 0.25);
+  if (contraste < 0.35) r = Math.min(r, 0.55);
+  const texto = limite(desvio / 70) * 0.25 + limite(aresta / 50) * 0.25 + limite((lisos / n) * 3) * 0.2 + limite((alternam / linhas - 0.1) * 3) * 0.3;
+  return limite(r * (1 - limite((texto - 0.35) / 0.65) * 0.38));
+}
+module.exports = { desenhar, prepararLogo, nota, VERSAO };

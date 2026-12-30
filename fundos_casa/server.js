@@ -69,8 +69,59 @@ function dia(t = agora()) {
 }
 // Imagem de hoje de uma lista, ou null se nao houver nada escolhido.
 function deHoje(e, qual) {
-  const lista = e?.[qual] || [], n = lista.length, c = LISTAS[qual];
-  return n ? lista[(((dia() - e[c.desde] + (e[c.salto] || 0)) % n) + n) % n] : null;
+  const lista = e?.[qual] || [];
+  return lista.length ? naVez(lista, posicao(e, qual), `${e.tipo}${e.tmdb}${qual}`) : null;
+}
+const posicao = (e, qual) => dia() - e[LISTAS[qual].desde] + (e[LISTAS[qual].salto] || 0);
+// Baralha com uma semente, para dar sempre o mesmo resultado no mesmo dia.
+function baralhar(lista, semente) {
+  const r = [...lista];
+  let s = crypto.createHash('sha1').update(semente).digest().readUInt32LE(0);
+  for (let i = r.length - 1; i > 0; i--) {
+    s = (s + 0x6d2b79f5) | 0;
+    let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    const j = ((x ^ (x >>> 14)) >>> 0) % (i + 1);
+    [r[i], r[j]] = [r[j], r[i]];
+  }
+  return r;
+}
+// Cada volta mostra todas as imagens uma vez. A volta 0 segue a lista (ja baralhada ao guardar); as outras baralham de novo.
+function volta(lista, v, semente) {
+  if (v === 0 || lista.length < 3) return lista;
+  const r = baralhar(lista, `${semente}|${v}`), antes = v === 1 ? lista : baralhar(lista, `${semente}|${v - 1}`);
+  if (r[0] === antes.at(-1)) [r[0], r[1]] = [r[1], r[0]]; // nunca a mesma em dois dias seguidos
+  return r;
+}
+function naVez(lista, p, semente) {
+  const n = lista.length, i = ((p % n) + n) % n;
+  return volta(lista, (p - i) / n, semente)[i];
+}
+// Ordem nova ao guardar: a de hoje fica, depois as que faltam ver, e no fim as que ja apareceram nesta volta.
+function ordemNova(e, qual, novas) {
+  const lista = e?.[qual] || [], n = lista.length, acaso = () => crypto.randomBytes(8).toString('hex');
+  const hoje = deHoje(e, qual), p = n ? posicao(e, qual) : 0, i = n ? ((p % n) + n) % n : 0;
+  const vistas = new Set(n ? volta(lista, (p - i) / n, `${e.tipo}${e.tmdb}${qual}`).slice(0, i) : []);
+  const resto = [...new Set(novas)].filter((f) => f !== hoje);
+  return [...(novas.includes(hoje) ? [hoje] : []), ...baralhar(resto.filter((f) => !vistas.has(f)), acaso()), ...baralhar(resto.filter((f) => vistas.has(f)), acaso())];
+}
+// Ate a 1.3 as listas seguiam a ordem dos cliques: baralha-as uma vez, sem mexer na imagem de hoje.
+function migrar() {
+  if (!Object.values(escolhas).some((e) => e.v !== 2)) return;
+  fs.copyFileSync(FICHEIRO, `${FICHEIRO}.antes-1.4`);
+  const novas = {};
+  for (const [k, e] of Object.entries(escolhas)) {
+    if (e.v === 2) { novas[k] = e; continue; }
+    const x = { ...e, v: 2 };
+    for (const [q, c] of Object.entries(LISTAS)) {
+      const l = e[q] || [], n = l.length;
+      if (n < 2) continue;
+      const hoje = l[((posicao(e, q) % n) + n) % n];
+      x[q] = [hoje, ...baralhar(l.filter((f) => f !== hoje), crypto.randomBytes(8).toString('hex'))];
+      x[c.desde] = dia(); x[c.salto] = 0;
+    }
+    novas[k] = x;
+  }
+  guardar(novas);
 }
 
 // ---------- TMDB ----------
@@ -109,7 +160,7 @@ const aLer = new Map();
 function normal(tipo, ids) {
   const chave = `${tipo}|${ids.imdb || ''}|${ids.tmdb || ''}|${ids.tvdb || ''}`;
   const g = normais.get(chave);
-  if (g && g.ate > Date.now()) return Promise.resolve(g.valor);
+  if (g && g.ate > Date.now() && g.v === 2) return Promise.resolve(g.valor);
   if (!aLer.has(chave)) aLer.set(chave, lerNormal(tipo, ids).finally(() => aLer.delete(chave)));
   // Ja passou o prazo: serve o que ha e atualiza por tras.
   if (g?.valor) { aLer.get(chave).catch(() => {}); return Promise.resolve(g.valor); }
@@ -128,12 +179,12 @@ async function lerNormal(tipo, ids) {
   const valor = r ? {
     tmdb: r.id, imdb: r.external_ids?.imdb_id || r.imdb_id || null,
     fundos: r.backdrop_path || null, logos: logoNormal(limpar(r.images?.logos || [])), posters: r.poster_path || null,
-    // As landscapes normais rodam todos os dias entre as mais votadas sem texto.
-    semTexto: limpar(r.images?.backdrops || []).filter((b) => !b.texto).slice(0, 10).map((b) => b.f),
+    // Candidatas aos landscapes automaticos: as mais votadas sem texto.
+    semTexto: limpar(r.images?.backdrops || []).filter((b) => !b.texto).slice(0, 24).map((b) => b.f),
   } : null;
   const antes = normais.get(chave);
   if (normais.size > 3000) normais.delete(normais.keys().next().value);
-  normais.set(chave, { ...antes, valor, ate: Date.now() + (valor ? 24 : 1) * 3600000 });
+  normais.set(chave, { ...antes, v: 2, valor, ate: Date.now() + (valor ? 24 : 1) * 3600000 });
   return valor;
 }
 
@@ -176,12 +227,50 @@ async function lerTopo() {
   }
 }
 
+// ---------- landscapes automaticos: os mais adequados ao logo ----------
+const NOTAS = path.join(DADOS, 'notas.json');
+const notas = lerJson(NOTAS, {});
+const MAX_AUTO = 10, NOTA_MINIMA = 0.45;
+const logoFixo = (n, e) => e?.logos?.[0] || n.logos;
+// As melhores com nota; enquanto nao ha notas (ou sem logo), as mais votadas.
+function adequados(tipo, n, e) {
+  const g = notas[`${tipo}:${n.tmdb}`]?.notas, c = n.semTexto || [];
+  if (!g || !logoFixo(n, e)) return c.slice(0, MAX_AUTO);
+  const ordem = c.map((f, i) => [f, (g[f] ?? 0) + 0.05 * (1 - i / c.length)]).sort((a, b) => b[1] - a[1]);
+  const boas = ordem.filter(([, v]) => v >= NOTA_MINIMA);
+  return (boas.length >= 3 ? boas : ordem.slice(0, 3)).slice(0, MAX_AUTO).map(([f]) => f);
+}
+const automatico = (tipo, n, e) => { const l = adequados(tipo, n, e); return l.length ? naVez(l, dia(), `${tipo}${n.tmdb}auto`) : n.fundos; };
+const aAvaliar = new Map();
+function avaliar(tipo, n, e) {
+  const chave = `${tipo}:${n.tmdb}`, logo = logoFixo(n, e), g = notas[chave];
+  const antigas = g?.logo === logo ? g.notas : {}, faltam = (n.semTexto || []).filter((f) => antigas[f] === undefined);
+  if (!logo || !faltam.length) return Promise.resolve();
+  if (!aAvaliar.has(chave)) aAvaliar.set(chave, (async () => {
+    const l = await capas.prepararLogo(await buscar('w500', logo)), novas = { ...antigas };
+    let falhas = 0;
+    for (let i = 0; i < faltam.length; i += 4) {
+      await Promise.all(faltam.slice(i, i + 4).map(async (f) => {
+        try { const b = await buscar('w780', f); novas[f] = Number((await vez(() => capas.nota(b, l))).toFixed(3)); } catch { falhas += 1; }
+      }));
+    }
+    // Se falhou alguma, fica a lista de antes e tenta-se na proxima volta.
+    if (!falhas) { notas[chave] = { logo, notas: Object.fromEntries(n.semTexto.map((f) => [f, novas[f]])) }; notasNovas = true; }
+  })().finally(() => aAvaliar.delete(chave)));
+  return aAvaliar.get(chave);
+}
+let notasNovas = false;
+function gravarNotas() {
+  if (!notasNovas) return;
+  notasNovas = false;
+  fs.writeFileSync(`${NOTAS}.tmp`, JSON.stringify(notas)); fs.renameSync(`${NOTAS}.tmp`, NOTAS);
+}
+
 // ---------- posters e landscapes desenhados ----------
 // Escolhe o que vai na capa; "assinatura" muda sempre que a imagem final tiver de mudar.
 function receita(forma, tipo, n, e, trocas = {}) {
   const qual = forma === 'poster' ? 'posters' : 'landscapes';
-  const roda = n.semTexto.length ? n.semTexto[((dia() % n.semTexto.length) + n.semTexto.length) % n.semTexto.length] : n.fundos;
-  const imagem = trocas.imagem || deHoje(e, qual) || (forma === 'poster' ? n.posters : roda);
+  const imagem = trocas.imagem || deHoje(e, qual) || (forma === 'poster' ? n.posters : automatico(tipo, n, e));
   if (!imagem) return null;
   // Uma landscape que ja traz o titulo escrito nao leva o logo por cima.
   const comTexto = trocas.imagem ? trocas.texto : (e?.comTexto || []).includes(imagem);
@@ -243,13 +332,14 @@ async function antecipar() {
       if (!formas.length) continue;
       const ids = { imdb: imdb || undefined, tmdb: Number(tmdbId) || undefined, tvdb: Number(tvdb) || undefined };
       const n = await normal(tipo, ids).catch(() => null);
+      if (n && formas.includes('landscape') && !escolhas[`${tipo}:${n.tmdb}`]?.landscapes?.length) await avaliar(tipo, n, escolhas[`${tipo}:${n.tmdb}`]).catch(() => {});
       for (const f of formas) {
         const x = n && receita(f, tipo, n, escolhas[`${tipo}:${n.tmdb}`]);
         if (!x || fs.existsSync(path.join(CAPAS, `${x.assinatura}.webp`))) continue;
         await capa(x).then(() => { novas += 1; }, () => {});
       }
     }
-    gravarNormais();
+    gravarNormais(); gravarNotas();
   } catch (e) { console.log(`${new Date().toISOString()} antecipar: ${e.message}`); } finally { aAntecipar = false; }
   if (novas) console.log(`${new Date().toISOString()} ${novas} capas desenhadas com antecedencia`);
 }
@@ -370,7 +460,9 @@ async function api(req, u) {
       tmdb(`/${tipo}/${id}/images`, { include_image_language: 'null,xx,en,pt' }).catch(() => ({})),
       tmdb(`/${tipo}/${id}`, { language: 'en-US' }).catch(() => ({})),
     ]);
-    const e = escolhas[chave];
+    const e = escolhas[chave], n = await normal(tipo, { tmdb: Number(id) }).catch(() => null);
+    // Da ate 8 segundos as notas; se nao chegarem, mostra as mais votadas.
+    if (n) { await Promise.race([avaliar(tipo, n, e).catch(() => {}), new Promise((ok) => setTimeout(ok, 8000))]); gravarNotas(); }
     const juntar = (campo, qual, daCasa) => {
       const lista = limpar([...(mais[campo] || []), ...(r.images?.[campo] || [])]);
       const normal = daCasa(lista);
@@ -389,7 +481,7 @@ async function api(req, u) {
       fundos: juntar('backdrops', 'fundos', () => r.backdrop_path),
       logos: juntar('logos', 'logos', logoNormal),
       posters: juntar('posters', 'posters', () => ing.poster_path || r.poster_path),
-      landscapes: { ...juntar('backdrops', 'landscapes', () => r.backdrop_path), normal: null },
+      landscapes: { ...juntar('backdrops', 'landscapes', () => r.backdrop_path), normal: n && automatico(tipo, n, e), adequados: n ? adequados(tipo, n, e) : [] },
     };
   }
   if (acao === 'escolha' && req.method === 'PUT') {
@@ -400,16 +492,15 @@ async function api(req, u) {
     if (!base) {
       if (quais.every((q) => !dados[q].length)) return { ok: true, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, null])) };
       const r = await tmdb(`/${tipo}/${id}`, { append_to_response: 'external_ids', language: 'en-US' });
-      base = { tipo, tmdb: r.id, imdb: r.external_ids?.imdb_id || r.imdb_id || null, tvdb: r.external_ids?.tvdb_id || null, nome: r.name || r.title, ano: (r.first_air_date || r.release_date || '').slice(0, 4), normal: r.backdrop_path || null, fundos: [] };
+      base = { tipo, tmdb: r.id, imdb: r.external_ids?.imdb_id || r.imdb_id || null, tvdb: r.external_ids?.tvdb_id || null, nome: r.name || r.title, ano: (r.first_air_date || r.release_date || '').slice(0, 4), normal: r.backdrop_path || null, fundos: [], v: 2 };
       base = escolhas[chave] || base;
     }
     const e = { ...base };
     for (const q of quais) {
-      const c = LISTAS[q], unicos = [...new Set(dados[q])];
       // Se a imagem de hoje continuar escolhida, fica ate a proxima troca.
-      e[c.salto] = Math.max(0, unicos.indexOf(deHoje(base, q)));
-      e[c.desde] = dia();
-      e[q] = unicos;
+      e[q] = ordemNova(base, q, dados[q]);
+      e[LISTAS[q].salto] = 0;
+      e[LISTAS[q].desde] = dia();
     }
     if (dados.landscapes) e.comTexto = (Array.isArray(dados.comTexto) ? dados.comTexto : []).filter((f) => e.landscapes.includes(f));
     const novas = { ...escolhas, [chave]: e };
@@ -453,6 +544,7 @@ const privado = http.createServer(async (req, res) => {
 
 // Prepara de hora a hora as imagens do dia, para a troca nao fazer esperar.
 const preparar = () => { Object.values(escolhas).forEach(adiantar); arrumar(); lerTopo().then(antecipar); ligarEmCasa(); };
+migrar();
 publico.listen(Number(process.env.PORTA || 8080), () => console.log('Imagens prontas'));
 privado.listen(Number(process.env.PORTA_PAGINA || 8099), () => console.log('Pagina de escolha pronta (abre-a no Home Assistant, em Fundos)'));
 preparar();

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Fundos</title>
 <style>
-:root{color-scheme:dark;--fundo:#121212;--cartao:#1d1d1d;--linha:#333;--texto:#f1f1f1;--fraco:#a8a8a8;--sel:#f5c518;--sobre:#161200;--erro:#ff9c8f}
+:root{color-scheme:dark;--fundo:#121212;--cartao:#1d1d1d;--linha:#333;--texto:#f1f1f1;--fraco:#a8a8a8;--sel:#f5c518;--sobre:#161200;--erro:#ff9c8f;--azul:#82b4ff;--verde:#62d9a4;--coral:#ff9f8c}
 *{box-sizing:border-box;margin:0}
 body{background:var(--fundo);color:var(--texto);font:16px/1.45 system-ui,-apple-system,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
 main{max-width:1100px;margin:0 auto;padding:20px 16px 130px}
@@ -21,6 +21,14 @@ a{color:inherit;text-decoration:none}
 .pr{background:var(--sel);color:var(--sobre);border-color:var(--sel);font-weight:650}
 .pr:hover{background:#ffd640}
 .bt:disabled{opacity:.45;cursor:default}
+.ac{--c:var(--azul);display:inline-flex;align-items:center;gap:8px;border-radius:10px;padding:10px 15px;min-height:44px;font-weight:600;font-size:.95rem;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);transition:background .15s}
+.ac:hover{background:color-mix(in srgb,var(--c) 24%,transparent)}
+.ac:active{background:color-mix(in srgb,var(--c) 32%,transparent)}
+.ac:disabled{opacity:.45;cursor:default}
+.ac.verde{--c:var(--verde)}
+.ac.coral{--c:var(--coral)}
+.ac svg{width:18px;height:18px;flex:none}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 form{display:flex;gap:8px;margin-top:16px}
 input[type=search]{flex:1;min-width:0;background:var(--cartao);border:1px solid var(--linha);border-radius:10px;padding:11px 14px;min-height:44px}
 input::placeholder{color:var(--fraco)}
@@ -29,7 +37,7 @@ input::placeholder{color:var(--fraco)}
 .lista button:hover{background:var(--cartao)}
 .lista img,.lista .vazio{width:46px;height:69px;object-fit:cover;border-radius:5px;background:var(--cartao);flex:none}
 .lista span{display:block;color:var(--fraco);font-size:.9rem}
-.grelha{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:10px}
+.grelha{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:15px}
 .larga{grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:18px}
 .meu{text-align:left;display:block;width:100%}
 .cena{position:relative;display:block;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:var(--cartao)}
@@ -41,7 +49,9 @@ input::placeholder{color:var(--fraco)}
 .f{position:relative;display:block;width:100%;border-radius:8px;overflow:hidden;background:var(--cartao);aspect-ratio:16/9}
 .f img{width:100%;height:100%;object-fit:cover;display:block}
 .f[aria-pressed=true]{box-shadow:0 0 0 3px var(--fundo),0 0 0 6px var(--sel)}
-.f b{position:absolute;top:6px;left:6px;min-width:28px;height:28px;padding:0 7px;border-radius:14px;background:var(--sel);color:var(--sobre);display:grid;place-items:center;font-size:.9rem;font-variant-numeric:tabular-nums}
+.f b{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:50%;background:var(--sel);color:var(--sobre);display:grid;place-items:center}
+.f b svg{width:16px;height:16px;stroke-width:3}
+.f em{position:absolute;right:6px;top:6px;background:var(--verde);color:#04170e;border-radius:6px;padding:2px 8px;font:650 .78rem system-ui}
 .logos .f{background:#2b2b2b}
 .logos .f img{object-fit:contain;padding:16px}
 .f i{position:absolute;right:6px;bottom:6px;background:#000c;border-radius:5px;padding:2px 7px;font:600 .78rem system-ui}
@@ -61,17 +71,27 @@ figcaption{color:var(--fraco);font-size:.9rem;margin-top:6px}
 .abas button{padding:10px 2px;min-height:44px;font-size:1.05rem;color:var(--fraco);border-bottom:3px solid transparent;margin-bottom:-1px}
 .abas button[aria-selected=true]{color:var(--texto);border-color:var(--sel);font-weight:650}
 .linha{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.filtros{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-.escolher{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
-.posters.grelha{grid-template-columns:repeat(auto-fill,minmax(min(100%,104px),1fr))}
+.filtros{display:flex;width:fit-content;max-width:100%;overflow-x:auto;scrollbar-width:none;background:var(--cartao);border-radius:12px;padding:4px;margin:18px 0 14px}
+.auto{display:flex;align-items:center;gap:16px;width:100%;max-width:620px;text-align:left;background:var(--cartao);border-radius:12px;padding:14px 16px;margin-top:14px}
+.auto span{flex:1;color:var(--fraco);font-size:.93rem}
+.auto strong{display:block;color:var(--texto);font-size:1rem}
+.auto u{flex:none;width:50px;height:30px;border-radius:15px;background:#4a4a4a;position:relative;transition:background .15s}
+.auto u::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .15s}
+.auto[aria-checked=true] u{background:#2fb67c}
+.auto[aria-checked=true] u::after{transform:translateX(20px)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.posters.grelha{grid-template-columns:repeat(auto-fill,minmax(min(100%,100px),1fr))}
 .posters .f{aspect-ratio:2/3}
-.filtros .bt{padding:10px 12px;font-size:.93rem}
-.filtros button[aria-pressed=true]{background:var(--texto);color:#111;border-color:var(--texto)}
+.filtros button{flex:none;border-radius:9px;padding:8px 13px;min-height:40px;font-size:.93rem;color:var(--fraco)}
+.filtros button:hover{color:var(--texto)}
+.filtros button[aria-pressed=true]{background:#3a3a3a;color:var(--texto);font-weight:600}
+.filtros small{font-size:.82rem;font-weight:400;color:var(--fraco);margin-left:6px;font-variant-numeric:tabular-nums}
 .barra{position:fixed;inset:auto 0 0;background:#1d1d1df5;border-top:1px solid var(--linha);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
 .barra div{max-width:1068px;margin:0 auto;display:flex;gap:12px;align-items:center;justify-content:space-between}
 .barra p{color:var(--texto);font-size:.95rem}
 .aviso{margin-top:16px;border:1px solid var(--linha);border-radius:10px;padding:12px 14px;color:var(--texto)}
 .erro{color:var(--erro)}
+@media(max-width:480px){.filtros button{padding:8px 8px;font-size:.86rem}.filtros small{margin-left:4px;font-size:.76rem}.abas{gap:16px}.abas button{font-size:.98rem}}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -81,7 +101,7 @@ figcaption{color:var(--fraco);font-size:.9rem;margin-top:6px}
 <script>
 const $ = (s) => document.querySelector(s);
 const ecra = $('#ecra'), barra = $('#barra');
-let estado = null, t = null, sel = {}, aba = 'fundos', filtro = {}, ultima = '', resultados = null, vez = 0;
+let estado = null, t = null, sel = {}, aba = 'posters', filtro = {}, ultima = '', resultados = null, vez = 0;
 const el = (nome, props = {}, ...filhos) => {
   const e = document.createElement(nome);
   for (const [k, v] of Object.entries(props)) k in e && k !== 'list' ? e[k] = v : e.setAttribute(k, v);
@@ -98,11 +118,17 @@ async function pedir(c, op) {
 }
 const enviar = (c, method, dados = {}) => pedir(c, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(dados) });
 const tipo = (x) => (x.tipo === 'tv' ? 'Série' : 'Filme');
-const NOMES = { fundos: ['fundo', 'fundos'], logos: ['logo', 'logos'], posters: ['poster', 'posters'], landscapes: ['landscape', 'landscapes'] };
-const TITULOS = { fundos: 'Fundos', logos: 'Logos', posters: 'Posters', landscapes: 'Landscapes' };
+const NOMES = { posters: ['poster', 'posters'], fundos: ['background', 'backgrounds'], logos: ['logo', 'logos'], landscapes: ['landscape', 'landscapes'] };
+const TITULOS = { posters: 'Posters', fundos: 'Backgrounds', logos: 'Logos', landscapes: 'Landscapes' };
 const conta = (n, q) => `${n} ${NOMES[q][n === 1 ? 0 : 1]}`;
 const ABAS = Object.keys(NOMES);
-const mudou = (q) => !!t && (sel[q].length !== t[q].escolhidos.length || sel[q].some((f, i) => f !== t[q].escolhidos[i]));
+const DESENHOS = {
+  tudo: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>', tirar: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 12h8"/>',
+  trocar: '<path d="m18 14 4 4-4 4M18 2l4 4-4 4M2 18h2a4 4 0 0 0 3.3-1.7l5.4-8.6A4 4 0 0 1 16 6h6M2 6h2a4 4 0 0 1 3.6 2.2M22 18h-6a4 4 0 0 1-3.3-1.8l-.4-.4"/>',
+  normal: '<path d="M3 12a9 9 0 1 0 9-9 9.7 9.7 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/>', certo: '<path d="m5 13 4 4L19 7"/>',
+};
+const icone = (n) => { const x = el('span'); x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${DESENHOS[n]}</svg>`; return x.firstChild; };
+const mudou = (q) => !!t && (sel[q].length !== t[q].escolhidos.length || sel[q].some((f) => !t[q].escolhidos.includes(f)));
 const cena = (fundo, logo, tam, alt = '') => {
   const c = el('div', { className: 'cena' });
   if (fundo) { const i = img(fundo, tam, alt); i.className = 'fd'; c.append(i); }
@@ -120,7 +146,7 @@ async function inicio() {
   caixa.oninput = () => { if (!caixa.value) { ultima = ''; resultados = null; saida.replaceChildren(); } };
   pintar(
     el('h1', {}, 'Fundos'),
-    el('p', {}, 'Procura uma série ou filme e escolhe o fundo, o logo, o poster e a landscape que queres ver no Nuvio.'),
+    el('p', {}, 'Procura uma série ou filme e escolhe o poster, o background, o logo e o landscape que queres ver no Nuvio.'),
     estado.chave ? null : el('p', { className: 'aviso' }, 'Falta a chave do TMDB. No Home Assistant, abre a app Fundos de casa, vai a Configuração, preenche tmdb_api_key e reinicia a app.'),
     f, saida,
     el('h2', {}, 'Os teus títulos'),
@@ -148,22 +174,23 @@ async function titulo(tp, id) {
   catch (e) { if (v === vez) ecra.replaceChildren(voltar(), el('p', { className: 'aviso erro' }, e.message)); return; }
   sel = Object.fromEntries(ABAS.map((q) => [q, [...t[q].escolhidos]]));
   filtro = Object.fromEntries(ABAS.map((q) => [q, PREFERE[q].find((k) => t[q].lista.some(FILTROS[k][1])) || 'todos']));
-  aba = 'fundos'; scrollTo(0, 0); desenhar();
+  aba = 'posters'; scrollTo(0, 0); desenhar();
 }
 const voltar = () => el('button', { className: 'bt', onclick: () => { location.hash = ''; } }, '← Voltar');
-const FILTROS = { sem: ['Sem texto', (b) => !b.texto], ing: ['Inglês', (b) => b.ing], todos: ['Todos', () => true] };
-const PREFERE = { fundos: ['sem'], logos: ['ing'], posters: ['ing'], landscapes: ['sem'] };
+const FILTROS = { adq: ['Adequados', (b) => t.landscapes.adequados.includes(b.f)], sem: ['Sem texto', (b) => !b.texto], ing: ['Inglês', (b) => b.ing], todos: ['Todos', () => true] };
+const PREFERE = { fundos: ['sem'], logos: ['ing'], posters: ['ing'], landscapes: ['adq', 'sem'] };
+const filtrosDe = (q) => Object.keys(FILTROS).filter((k) => k !== 'adq' || q === 'landscapes');
 const visiveis = (q, k = filtro[q]) => t[q].lista.filter(FILTROS[k][1]);
 function legenda(q) {
-  const x = t[q], nome = NOMES[q][0], artigo = q === 'landscapes' ? 'a' : 'o', n = x.escolhidos.length;
-  if (n > 1) return `${conta(n, q)}, trocam todos os dias às ${estado.hora}h pela ordem dos números.`;
-  if (n) return `1 ${nome} escolhid${artigo}, sempre ${artigo} mesm${artigo}. Com ${artigo === 'a' ? 'duas' : 'dois'} ou mais, trocam todos os dias às ${estado.hora}h.`;
-  if (q === 'landscapes') return `Sem escolha, a landscape muda sozinha todos os dias entre as melhores do TMDB. Toca nas que queres para mandares tu.`;
+  const x = t[q], nome = NOMES[q][0], n = x.escolhidos.length;
+  if (n > 1) return `${conta(n, q)}. Muda todos os dias às ${estado.hora}h, ao acaso e sem repetir até mostrar todos.`;
+  if (n) return `1 ${nome} escolhido, sempre o mesmo. Com dois ou mais, muda todos os dias às ${estado.hora}h.`;
+  if (q === 'landscapes') return 'Toca nos que queres para escolheres tu.';
   return `Está a usar o ${nome} normal do TMDB. Toca nos que queres; com dois ou mais, trocam todos os dias às ${estado.hora}h.`;
 }
 function desenhar() {
-  const x = t[aba], nome = NOMES[aba][0], artigo = aba === 'landscapes' ? 'a' : 'o';
-  const chips = Object.keys(FILTROS).filter((k) => k === 'todos' || visiveis(aba, k).length);
+  const x = t[aba], nome = NOMES[aba][0], terra = aba === 'landscapes' && x.adequados.length > 0;
+  const chips = filtrosDe(aba).filter((k) => k === 'todos' || visiveis(aba, k).length);
   const posicao = document.querySelector('.abas')?.scrollLeft || 0;
   pintar(
     voltar(),
@@ -173,11 +200,15 @@ function desenhar() {
       el('figure', {}, el('img', { id: 'vlandscape', alt: '' }), el('figcaption', {}, 'Landscape')))),
     el('div', { className: 'abas', role: 'tablist' }, ...ABAS.map((q) => el('button', { role: 'tab', 'aria-selected': String(aba === q), onclick: () => { aba = q; desenhar(); } }, TITULOS[q]))),
     el('p', { id: 'legenda' }, legenda(aba)),
-    x.hoje ? el('div', { className: 'linha' },
-      x.escolhidos.length > 1 ? el('button', { className: 'bt', onclick: seguinte }, 'Trocar já') : null,
-      el('button', { className: 'bt', onclick: () => { sel[aba] = []; marcar(); } }, `Voltar ${artigo === 'a' ? 'à' : 'ao'} ${nome} normal`)) : null,
-    x.lista.length ? el('div', { className: 'filtros' }, ...chips.map((k) => el('button', { className: 'bt', 'aria-pressed': String(filtro[aba] === k), onclick: () => { filtro[aba] = k; desenhar(); } }, `${FILTROS[k][0]} (${visiveis(aba, k).length})`))) : null,
-    x.lista.length ? el('div', { className: 'escolher' }, el('button', { className: 'bt', id: 'tudo', onclick: tudo })) : null,
+    terra ? el('button', { className: 'auto', id: 'auto', role: 'switch', onclick: () => {
+      if (sel[aba].length) sel[aba] = []; else { sel[aba] = [...x.adequados]; filtro[aba] = 'adq'; return desenhar(); }
+      marcar();
+    } }, el('span', {}, el('strong', {}, 'Automático, 24 horas'), `Todos os dias às ${estado.hora}h, um landscape diferente entre os ${x.adequados.length} em que o logo se lê melhor.`), el('u')) : null,
+    x.lista.length ? el('div', { className: 'linha' },
+      el('button', { className: 'ac', id: 'tudo', onclick: tudo }),
+      x.escolhidos.length > 1 ? el('button', { className: 'ac verde', onclick: seguinte }, icone('trocar'), 'Trocar já') : null,
+      x.hoje && !terra ? el('button', { className: 'ac coral', onclick: () => { sel[aba] = []; marcar(); } }, icone('normal'), `Voltar ao ${nome} normal`) : null) : null,
+    x.lista.length ? el('div', { className: 'filtros' }, ...chips.map((k) => el('button', { 'aria-pressed': String(filtro[aba] === k), onclick: () => { filtro[aba] = k; desenhar(); } }, FILTROS[k][0], el('small', {}, String(visiveis(aba, k).length))))) : null,
     x.lista.length ? el('div', { className: `grelha ${aba}`, id: 'grelha' }) : el('p', { className: 'aviso' }, `O TMDB não tem ${NOMES[aba][1]} para este título.`));
   document.querySelector('.abas').scrollLeft = posicao;
   document.querySelector('.abas [aria-selected=true]').scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -200,13 +231,15 @@ function tudo() {
 // A imagem de topo mostra o que se ve hoje, ou a ultima escolha ainda por guardar.
 function marcar(tocada) {
   for (const c of document.querySelectorAll('.f')) {
-    const n = sel[aba].indexOf(c.dataset.f) + 1;
-    c.setAttribute('aria-pressed', String(n > 0));
-    c.querySelector('b')?.remove();
-    if (n) c.append(el('b', {}, String(n)));
+    const n = sel[aba].includes(c.dataset.f);
+    c.setAttribute('aria-pressed', String(n));
+    c.querySelector('b')?.remove(); c.querySelector('em')?.remove();
+    if (n) c.append(el('b', {}, icone('certo')));
+    if (c.dataset.f === (t[aba].hoje || t[aba].normal)) c.append(el('em', {}, 'Hoje'));
   }
   const tl = visiveis(aba), todas = tl.length && tl.every((b) => sel[aba].includes(b.f));
-  if ($('#tudo')) $('#tudo').textContent = todas ? `Tirar todos (${tl.length})` : `Selecionar todos (${tl.length})`;
+  $('#tudo')?.replaceChildren(icone(todas ? 'tirar' : 'tudo'), todas ? 'Tirar todos' : 'Selecionar todos');
+  $('#auto')?.setAttribute('aria-checked', String(!sel.landscapes.length));
   const ver = (q) => !mudou(q) ? t[q].hoje || t[q].normal : q === aba && tocada && sel[q].includes(tocada) ? tocada : sel[q].includes(t[q].hoje) ? t[q].hoje : sel[q][0] || t[q].normal;
   const fundo = ver('fundos'), logo = ver('logos'), chave = `${fundo}|${logo}`;
   if ($('#hoje').dataset.c !== chave) { $('#hoje').replaceChildren(cena(fundo, logo, 'w1280', 'Como fica no Nuvio')); $('#hoje').dataset.c = chave; }
@@ -218,7 +251,7 @@ function marcar(tocada) {
   }
   const novas = ABAS.filter(mudou);
   barra.hidden = !novas.length;
-  $('#conta').textContent = novas.map((q) => (sel[q].length ? conta(sel[q].length, q) : `${NOMES[q][0]} normal`)).join(', ');
+  $('#conta').textContent = novas.map((q) => (sel[q].length ? conta(sel[q].length, q) : q === 'landscapes' ? 'landscapes automáticos' : `${NOMES[q][0]} normal`)).join(', ');
 }
 async function guardar() {
   const b = $('#guardar'), x = t, novas = ABAS.filter(mudou), dados = Object.fromEntries(novas.map((q) => [q, [...sel[q]]]));
