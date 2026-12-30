@@ -428,6 +428,11 @@ function ligarEmCasa() {
 // ---------- pagina de escolha: so pelo Home Assistant ----------
 const PAGINA = fs.readFileSync(path.join(__dirname, 'pagina.html'));
 const resumo = (e) => ({ tipo: e.tipo, tmdb: e.tmdb, nome: e.nome, ano: e.ano, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, (e[q] || []).length])), hoje: deHoje(e, 'fundos') || e.normal || null, logo: deHoje(e, 'logos') });
+// Com o logo e o fundo normais onde nao ha escolha.
+async function resumoCompleto(e) {
+  const r = resumo(e), n = r.logo && deHoje(e, 'fundos') ? null : await normal(e.tipo, { tmdb: e.tmdb }).catch(() => null);
+  return { ...r, hoje: deHoje(e, 'fundos') || n?.fundos || r.hoje, logo: r.logo || n?.logos || null };
+}
 const corpo = (req) => new Promise((ok, mal) => {
   let t = '';
   req.on('data', (c) => { t += c; if (t.length > 200000) { mal(Object.assign(new Error('Pedido demasiado grande.'), { codigo: 413 })); req.destroy(); } });
@@ -440,7 +445,7 @@ async function api(req, u) {
   const [, , acao, tipo, id] = u.pathname.split('/');
   const chave = `${tipo}:${id}`;
   if (acao === 'estado' && req.method === 'GET') {
-    return { chave: !!CHAVE, img: IMG, hora: HORA_TROCA, titulos: Object.values(escolhas).sort((a, b) => a.nome.localeCompare(b.nome)).map(resumo) };
+    return { chave: !!CHAVE, img: IMG, hora: HORA_TROCA, titulos: await Promise.all(Object.values(escolhas).sort((a, b) => a.nome.localeCompare(b.nome)).map(resumoCompleto)) };
   }
   if (acao === 'procurar' && req.method === 'GET') {
     const q = (u.searchParams.get('q') || '').trim().slice(0, 100);
