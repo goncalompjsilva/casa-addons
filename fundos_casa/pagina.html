@@ -114,6 +114,21 @@ input::placeholder{color:var(--fraco)}
 .aviso{margin-top:16px;border:1px solid var(--linha);border-radius:10px;padding:12px 14px;color:var(--texto)}
 .erro{color:var(--erro)}
 @media(max-width:480px){.filtros button{padding:8px 8px;font-size:.86rem}.filtros small{margin-left:4px;font-size:.76rem}.abas{gap:16px}.abas button{font-size:.98rem}}
+/* sombreado enquanto carrega, e rodinha nos botoes */
+@keyframes brilho{from{background-position:160% 0}to{background-position:-60% 0}}
+@keyframes surgir{from{opacity:0}}
+@keyframes roda{to{transform:rotate(1turn)}}
+.sk,img[data-sk]:not(.lg){background:linear-gradient(100deg,#1f1f1f 35%,#303030 50%,#1f1f1f 65%) 160% 0/220% 100%!important;animation:brilho 1.5s linear infinite;color:transparent}
+.sk{border-radius:8px}
+.lg[data-sk]{visibility:hidden}
+img[data-ok]{animation:surgir .28s ease-out}
+.roda{animation:roda .8s steps(8) infinite}
+.ocupado{pointer-events:none}
+.so-leitor{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sk-linha{display:flex;align-items:center;gap:14px;padding:10px 4px;border-bottom:1px solid var(--linha)}
+.sk-linha i{width:46px;height:69px;flex:none;border-radius:5px}
+.sk-linha div{flex:1;display:grid;gap:9px}
+@media(prefers-reduced-motion:reduce){.sk,img[data-sk]:not(.lg),img[data-ok]{animation:none}}
 /* vista em grelha: so o poster */
 .caixa>button img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:6px;background:var(--cartao);display:block}
 #titulos .grelha{grid-template-columns:repeat(auto-fill,minmax(min(100%,100px),1fr));gap:14px 12px}
@@ -153,10 +168,29 @@ let estado = null, t = null, sel = {}, aba = 'posters', filtro = {}, ultima = ''
 const el = (nome, props = {}, ...filhos) => {
   const e = document.createElement(nome);
   for (const [k, v] of Object.entries(props)) k in e && k !== 'list' ? e[k] = v : e.setAttribute(k, v);
+  // As imagens ficam sombreadas ate chegarem.
+  if (nome === 'img') {
+    e.dataset.sk = '';
+    const inicio = Date.now(); // as que ja estavam guardadas aparecem logo, sem piscar
+    e.onload = () => { delete e.dataset.sk; if (Date.now() - inicio > 120) e.dataset.ok = ''; };
+    e.onerror = () => { delete e.dataset.sk; };
+  }
   e.append(...filhos.filter((f) => f != null)); return e;
 };
 const pintar = (...f) => ecra.replaceChildren(...f.filter((x) => x != null));
 const img = (f, tam, alt = '') => el('img', { src: `${estado.img}/${tam}${f}`, alt, loading: 'lazy' });
+// Peca sombreada com a largura e a proporcao (ou altura) da coisa que vai aparecer.
+const sk = (estilo) => el('i', { className: 'sk', style: `display:block;${estilo}` });
+const aCarregar = () => el('span', { className: 'so-leitor', role: 'status' }, 'A carregar');
+const linhasSk = (n) => el('div', {}, ...Array.from({ length: n }, () => el('div', { className: 'sk-linha' }, el('i', { className: 'sk' }), el('div', {}, sk('width:45%;height:15px;border-radius:4px'), sk('width:25%;height:12px;border-radius:4px')))));
+const grelhaSk = (n, q) => el('div', { className: `grelha ${q}` }, ...Array.from({ length: n }, () => sk(`aspect-ratio:${q === 'posters' ? '2/3' : '16/9'}`)));
+// Rodinha no botao enquanto espera; devolve a funcao que o repoe.
+function esperar(b) {
+  const antes = [...b.childNodes], { width } = b.getBoundingClientRect(), r = icone('roda');
+  r.classList.add('roda'); r.style.cssText = 'width:20px;height:20px;display:block;margin:0 auto';
+  b.style.minWidth = `${width}px`; b.classList.add('ocupado'); b.setAttribute('aria-busy', 'true'); b.replaceChildren(r, aCarregar());
+  return () => { b.style.minWidth = ''; b.classList.remove('ocupado'); b.removeAttribute('aria-busy'); b.replaceChildren(...antes); };
+}
 async function pedir(c, op) {
   let r, j;
   try { r = await fetch('api/' + c, op); j = await r.json(); }
@@ -173,7 +207,7 @@ const ABAS = Object.keys(NOMES);
 const DESENHOS = {
   tudo: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m8 12 3 3 5-6"/>', tirar: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 12h8"/>',
   trocar: '<path d="m18 14 4 4-4 4M18 2l4 4-4 4M2 18h2a4 4 0 0 0 3.3-1.7l5.4-8.6A4 4 0 0 1 16 6h6M2 6h2a4 4 0 0 1 3.6 2.2M22 18h-6a4 4 0 0 1-3.3-1.8l-.4-.4"/>',
-  normal: '<path d="M3 12a9 9 0 1 0 9-9 9.7 9.7 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/>', cartoes: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="13" y="4" width="8" height="6.5" rx="1"/><rect x="13" y="13.5" width="8" height="6.5" rx="1"/>', grelha: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>', lista: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', fechar: '<path d="M6 6l12 12M18 6 6 18"/>', atras: '<path d="m15 5-7 7 7 7"/>', lixo: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', certo: '<path d="m5 13 4 4L19 7"/>',
+  normal: '<path d="M3 12a9 9 0 1 0 9-9 9.7 9.7 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/>', cartoes: '<rect x="3" y="4" width="7" height="16" rx="1"/><rect x="13" y="4" width="8" height="6.5" rx="1"/><rect x="13" y="13.5" width="8" height="6.5" rx="1"/>', grelha: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>', lista: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', roda: Array.from({ length: 8 }, (_, i) => `<path d="M12 3v4.5" stroke-width="2.4" opacity="${(0.2 + i * 0.114).toFixed(2)}" transform="rotate(${i * 45} 12 12)"/>`).join(''), fechar: '<path d="M6 6l12 12M18 6 6 18"/>', atras: '<path d="m15 5-7 7 7 7"/>', lixo: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', certo: '<path d="m5 13 4 4L19 7"/>',
 };
 const icone = (n) => { const x = el('span'); x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${DESENHOS[n]}</svg>`; return x.firstChild; };
 // O que esta em uso: as escolhas ou, nos landscapes sem escolha, os melhores que a app encontrou.
@@ -214,7 +248,14 @@ function listar() {
 }
 async function inicio() {
   const v = ++vez; t = null; barra.hidden = true; ecra.style.minHeight = '';
-  try { estado = await pedir('estado'); } catch (e) { if (v === vez) ecra.replaceChildren(el('h1', {}, 'Fundos'), el('p', { className: 'aviso erro' }, e.message), el('div', { className: 'linha' }, el('button', { className: 'bt', onclick: inicio }, 'Tentar outra vez'))); return; }
+  // So mostra o sombreado se demorar, para nao piscar.
+  const demora = setTimeout(() => {
+    if (v !== vez) return;
+    const n = Math.min(estado?.titulos.length || 4, 12), um = { cartoes: 'aspect-ratio:1.574', grelha: 'aspect-ratio:2/3' }[vista];
+    ecra.replaceChildren(aCarregar(), sk('height:46px'), el('div', { id: 'titulos', style: 'margin-top:74px' }, vista === 'lista' ? linhasSk(n) : el('div', { className: vista }, ...Array.from({ length: n }, () => sk(um)))));
+  }, 150);
+  try { estado = await pedir('estado'); } catch (e) { clearTimeout(demora); if (v === vez) ecra.replaceChildren(el('h1', {}, 'Fundos'), el('p', { className: 'aviso erro' }, e.message), el('div', { className: 'linha' }, el('button', { className: 'bt', onclick: inicio }, 'Tentar outra vez'))); return; }
+  clearTimeout(demora);
   if (v !== vez) return;
   const caixa = el('input', { type: 'search', placeholder: 'Dexter, The Mentalist…', value: ultima, 'aria-label': 'Procurar série ou filme', enterKeyHint: 'search' });
   const saida = el('div');
@@ -232,16 +273,16 @@ async function inicio() {
 function apagar(x, c) {
   const texto = el('p', {}, `Apagar tudo de ${x.nome}?`);
   const sim = el('button', { className: 'bt pr', onclick: async () => {
-    sim.disabled = true;
+    const repor = esperar(sim);
     try { await enviar(`escolha/${x.tipo}/${x.tmdb}`, 'DELETE'); if (!location.hash) { const y = scrollY; await inicio(); scrollTo(0, y); } }
-    catch (e) { texto.textContent = e.message; sim.disabled = false; }
+    catch (e) { texto.textContent = e.message; repor(); }
   } }, 'Apagar');
   const aviso = el('div', { className: 'certeza' }, texto, el('div', { className: 'linha' }, sim, el('button', { className: 'bt', onclick: () => { aviso.remove(); c.querySelector('.lixo').focus(); } }, 'Cancelar')));
   c.append(aviso); sim.focus();
 }
 async function procurar(q, saida) {
   if (!q) return;
-  ultima = q; saida.replaceChildren(el('p', { className: 'aviso' }, 'A procurar…'));
+  ultima = q; saida.replaceChildren(aCarregar(), sk('width:120px;height:18px;border-radius:4px;margin:28px 0 14px'), linhasSk(4));
   try { const r = await pedir('procurar?q=' + encodeURIComponent(q)); if (ultima !== q) return; resultados = r; mostrar(r, saida); }
   catch (e) { saida.replaceChildren(el('p', { className: 'aviso erro' }, e.message)); }
 }
@@ -255,7 +296,10 @@ const abrir = (q) => { aba = q; desenhar(); };
 
 async function titulo(tp, id, q) {
   const v = ++vez; barra.hidden = true; t = null;
-  ecra.replaceChildren(voltar(), el('p', { className: 'aviso' }, 'A carregar as imagens…'));
+  ecra.style.minHeight = ''; scrollTo(0, 0);
+  ecra.replaceChildren(voltar(), aCarregar(), sk('width:55%;height:26px;margin-top:12px;border-radius:6px'),
+    el('div', { className: 'topo' }, sk('aspect-ratio:16/9'), el('div', { className: 'pics' }, el('figure', {}, sk('aspect-ratio:2/3')), el('figure', {}, sk('aspect-ratio:16/9')))),
+    sk('height:22px;margin:42px 0 26px;border-radius:6px'), sk('width:70%;height:44px;margin-bottom:16px'), grelhaSk(9, ABAS.includes(q) ? q : 'posters'));
   try { estado = estado || await pedir('estado'); const r = await pedir(`titulo/${tp}/${id}`); if (v !== vez) return; t = r; }
   catch (e) { if (v === vez) ecra.replaceChildren(voltar(), el('p', { className: 'aviso erro' }, e.message)); return; }
   sel = Object.fromEntries(ABAS.map((q) => [q, [...emUso(q)]]));
@@ -337,7 +381,7 @@ function marcar(tocada) {
   for (const [forma, q] of [['poster', 'posters'], ['landscape', 'landscapes']]) {
     const f = ver(q), b = f && t[q].lista.find((y) => y.f === f), i = $('#v' + forma);
     const u = `api/ver/${t.tipo}/${t.tmdb}?${new URLSearchParams({ forma, img: f || '', texto: b?.texto ? '1' : '0', logo: forma === 'landscape' ? logo || '' : '' })}`;
-    if (i.dataset.u !== u) { i.src = u; i.dataset.u = u; }
+    if (i.dataset.u !== u) { delete i.dataset.ok; i.dataset.sk = ''; i.src = u; i.dataset.u = u; }
   }
   const novas = ABAS.filter(mudou);
   barra.hidden = !novas.length;
@@ -346,7 +390,7 @@ function marcar(tocada) {
 async function guardar() {
   const b = $('#guardar'), x = t, novas = ABAS.filter(mudou), dados = Object.fromEntries(novas.map((q) => [q, deAuto(q) ? [] : [...sel[q]]]));
   if (dados.landscapes) dados.comTexto = x.landscapes.lista.filter((y) => y.texto).map((y) => y.f);
-  b.disabled = true; b.textContent = 'A guardar…';
+  const repor = esperar(b);
   try {
     const r = await enviar(`escolha/${x.tipo}/${x.tmdb}`, 'PUT', dados);
     if (t !== x) return;
@@ -354,12 +398,12 @@ async function guardar() {
     ultima = ''; resultados = null; // ja esta nos teus titulos: ao voltar, a procura vem limpa
     desenhar();
   } catch (e) { if (t === x) { barra.hidden = false; $('#conta').textContent = e.message; } }
-  finally { b.disabled = false; b.textContent = 'Guardar'; }
+  finally { repor(); }
 }
 async function seguinte(ev) {
-  const x = t, q = aba; ev.target.disabled = true;
+  const x = t, q = aba, repor = esperar(ev.currentTarget);
   try { const r = await enviar(`seguinte/${x.tipo}/${x.tmdb}`, 'POST', { qual: q }); if (t !== x) return; x[q][x[q].escolhidos.length ? 'hoje' : 'normal'] = r.hoje; desenhar(); }
-  catch (e) { if (t === x) { $('#legenda').textContent = e.message; ev.target.disabled = false; } }
+  catch (e) { if (t === x) { $('#legenda').textContent = e.message; repor(); } }
 }
 $('#guardar').onclick = guardar;
 const rota = () => { const m = /^#(tv|movie)\/(\d+)(?:\/(\w+))?$/.exec(location.hash); m ? titulo(m[1], m[2], m[3]) : inicio(); };
