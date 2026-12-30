@@ -1,0 +1,18 @@
+name: TV Portuguesa Nuvio
+version: "1.0.0"
+slug: tv-portuguesa
+description: Tv Portuguesa Nuvio é um addon para o AIOStreams que permite assistir canais de televisão portugueses através da plataforma Nuvio. Este addon utiliza a rede Tailscale para fornecer acesso seguro e remoto aos fluxos de TV, sem necessidade de exposição direta à rede local.
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+privileged:
+  - NET_ADMIN
+options:
+  tailscale_authkey: ""
+  hostname: tv-portuguesa
+schema:
+  tailscale_authkey: password
+  hostname: str
