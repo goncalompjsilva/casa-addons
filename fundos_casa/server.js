@@ -160,7 +160,7 @@ const aLer = new Map();
 function normal(tipo, ids) {
   const chave = `${tipo}|${ids.imdb || ''}|${ids.tmdb || ''}|${ids.tvdb || ''}`;
   const g = normais.get(chave);
-  if (g && g.ate > Date.now() && g.v === 2) return Promise.resolve(g.valor);
+  if (g && g.ate > Date.now() && g.v === 3) return Promise.resolve(g.valor);
   if (!aLer.has(chave)) aLer.set(chave, lerNormal(tipo, ids).finally(() => aLer.delete(chave)));
   // Ja passou o prazo: serve o que ha e atualiza por tras.
   if (g?.valor) { aLer.get(chave).catch(() => {}); return Promise.resolve(g.valor); }
@@ -180,11 +180,11 @@ async function lerNormal(tipo, ids) {
     tmdb: r.id, imdb: r.external_ids?.imdb_id || r.imdb_id || null,
     fundos: r.backdrop_path || null, logos: logoNormal(limpar(r.images?.logos || [])), posters: r.poster_path || null,
     // Candidatas aos landscapes automaticos: as mais votadas sem texto.
-    semTexto: limpar(r.images?.backdrops || []).filter((b) => !b.texto).slice(0, 24).map((b) => b.f),
+    semTexto: limpar(r.images?.backdrops || []).filter((b) => !b.texto).slice(0, 40).map((b) => b.f),
   } : null;
   const antes = normais.get(chave);
   if (normais.size > 3000) normais.delete(normais.keys().next().value);
-  normais.set(chave, { ...antes, v: 2, valor, ate: Date.now() + (valor ? 24 : 1) * 3600000 });
+  normais.set(chave, { ...antes, v: 3, valor, ate: Date.now() + (valor ? 24 : 1) * 3600000 });
   return valor;
 }
 
@@ -227,35 +227,41 @@ async function lerTopo() {
   }
 }
 
-// ---------- landscapes automaticos: os mais adequados ao logo ----------
+// ---------- landscapes automaticos: os melhores de cada titulo ----------
 const NOTAS = path.join(DADOS, 'notas.json');
 const notas = lerJson(NOTAS, {});
-const MAX_AUTO = 10, NOTA_MINIMA = 0.45;
+const MAX_AUTO = 20, NOTA_MINIMA = 0.2;
 const logoFixo = (n, e) => e?.logos?.[0] || n.logos;
-// As melhores com nota; enquanto nao ha notas (ou sem logo), as mais votadas.
-function adequados(tipo, n, e) {
-  const g = notas[`${tipo}:${n.tmdb}`]?.notas, c = n.semTexto || [];
-  if (!g || !logoFixo(n, e)) return c.slice(0, MAX_AUTO);
-  const ordem = c.map((f, i) => [f, (g[f] ?? 0) + 0.05 * (1 - i / c.length)]).sort((a, b) => b[1] - a[1]);
-  const boas = ordem.filter(([, v]) => v >= NOTA_MINIMA);
-  return (boas.length >= 3 ? boas : ordem.slice(0, 3)).slice(0, MAX_AUTO).map(([f]) => f);
+const daVersao = (chave) => (notas[chave]?.v === 2 ? notas[chave] : null);
+const iguais = (a, b) => { let n = 0; for (let i = 0; i < 16; i += 8) { let x = (parseInt(a.slice(i, i + 8), 16) ^ parseInt(b.slice(i, i + 8), 16)) >>> 0; for (; x; x &= x - 1) n += 1; } return n <= 9; };
+// Manda a votacao do TMDB (como no Pictorium). Saem so as quase repetidas e aquelas em que o logo nao se le.
+function melhores(candidatas, g) {
+  const boas = [];
+  for (const f of candidatas) {
+    const [v, m] = g[f];
+    if (v >= NOTA_MINIMA && !boas.some((o) => iguais(g[o][1], m))) boas.push(f);
+    if (boas.length === MAX_AUTO) break;
+  }
+  return boas.length >= 3 ? boas : candidatas.slice(0, 3);
 }
-const automatico = (tipo, n, e) => { const l = adequados(tipo, n, e); return l.length ? naVez(l, dia(), `${tipo}${n.tmdb}auto`) : n.fundos; };
+const adequados = (tipo, n) => daVersao(`${tipo}:${n.tmdb}`)?.lista || (n.semTexto || []).slice(0, MAX_AUTO);
+const automatico = (tipo, n) => { const l = adequados(tipo, n); return l.length ? naVez(l, dia() + (daVersao(`${tipo}:${n.tmdb}`)?.salto || 0), `${tipo}${n.tmdb}auto`) : n.fundos; };
 const aAvaliar = new Map();
 function avaliar(tipo, n, e) {
-  const chave = `${tipo}:${n.tmdb}`, logo = logoFixo(n, e), g = notas[chave];
-  const antigas = g?.logo === logo ? g.notas : {}, faltam = (n.semTexto || []).filter((f) => antigas[f] === undefined);
-  if (!logo || !faltam.length) return Promise.resolve();
+  const chave = `${tipo}:${n.tmdb}`, logo = logoFixo(n, e), g = daVersao(chave), c = n.semTexto || [];
+  const antigas = g?.logo === logo ? g.notas : {}, faltam = c.filter((f) => !antigas[f]);
+  if (!logo || !c.length || (!faltam.length && g.de === c.join())) return Promise.resolve();
   if (!aAvaliar.has(chave)) aAvaliar.set(chave, (async () => {
     const l = await capas.prepararLogo(await buscar('w500', logo)), novas = { ...antigas };
     let falhas = 0;
-    for (let i = 0; i < faltam.length; i += 4) {
-      await Promise.all(faltam.slice(i, i + 4).map(async (f) => {
-        try { const b = await buscar('w780', f); novas[f] = Number((await vez(() => capas.nota(b, l))).toFixed(3)); } catch { falhas += 1; }
+    for (let i = 0; i < faltam.length; i += 6) {
+      await Promise.all(faltam.slice(i, i + 6).map(async (f) => {
+        try { const b = await buscar('w300', f); novas[f] = await vez(() => capas.nota(b, l)); } catch { falhas += 1; }
       }));
     }
-    // Se falhou alguma, fica a lista de antes e tenta-se na proxima volta.
-    if (!falhas) { notas[chave] = { logo, notas: Object.fromEntries(n.semTexto.map((f) => [f, novas[f]])) }; notasNovas = true; }
+    if (falhas) return; // fica a lista de antes e tenta-se na proxima volta
+    notas[chave] = { v: 2, logo, de: c.join(), lista: melhores(c, novas), salto: g?.salto || 0, notas: Object.fromEntries(c.map((f) => [f, novas[f]])) };
+    notasNovas = true;
   })().finally(() => aAvaliar.delete(chave)));
   return aAvaliar.get(chave);
 }
@@ -270,7 +276,7 @@ function gravarNotas() {
 // Escolhe o que vai na capa; "assinatura" muda sempre que a imagem final tiver de mudar.
 function receita(forma, tipo, n, e, trocas = {}) {
   const qual = forma === 'poster' ? 'posters' : 'landscapes';
-  const imagem = trocas.imagem || deHoje(e, qual) || (forma === 'poster' ? n.posters : automatico(tipo, n, e));
+  const imagem = trocas.imagem || deHoje(e, qual) || (forma === 'poster' ? n.posters : automatico(tipo, n));
   if (!imagem) return null;
   // Uma landscape que ja traz o titulo escrito nao leva o logo por cima.
   const comTexto = trocas.imagem ? trocas.texto : (e?.comTexto || []).includes(imagem);
@@ -481,7 +487,7 @@ async function api(req, u) {
       fundos: juntar('backdrops', 'fundos', () => r.backdrop_path),
       logos: juntar('logos', 'logos', logoNormal),
       posters: juntar('posters', 'posters', () => ing.poster_path || r.poster_path),
-      landscapes: { ...juntar('backdrops', 'landscapes', () => r.backdrop_path), normal: n && automatico(tipo, n, e), adequados: n ? adequados(tipo, n, e) : [] },
+      landscapes: { ...juntar('backdrops', 'landscapes', () => r.backdrop_path), normal: n && automatico(tipo, n), adequados: n ? adequados(tipo, n) : [], notas: daVersao(chave)?.notas },
     };
   }
   if (acao === 'escolha' && req.method === 'PUT') {
@@ -510,9 +516,22 @@ async function api(req, u) {
     antecipar();
     return { ok: true, ...Object.fromEntries(Object.keys(LISTAS).map((q) => [q, deHoje(e, q)])) };
   }
+  if (acao === 'escolha' && req.method === 'DELETE') {
+    const novas = { ...escolhas };
+    delete novas[chave];
+    guardar(novas);
+    antecipar();
+    return { ok: true };
+  }
   if (acao === 'seguinte' && req.method === 'POST') {
     const { qual } = await corpo(req);
     const e = escolhas[chave];
+    // Landscapes automaticos: avanca um, sem criar uma escolha.
+    if (qual === 'landscapes' && !e?.landscapes?.length && daVersao(chave)) {
+      notas[chave].salto = (notas[chave].salto || 0) + 1; notasNovas = true; gravarNotas();
+      const n = await normal(tipo, { tmdb: Number(id) });
+      return { ok: true, hoje: automatico(tipo, n) };
+    }
     if (!Object.hasOwn(LISTAS, qual || '') || !deHoje(e, qual)) throw Object.assign(new Error('Ainda não escolheste imagens para trocar.'), { codigo: 404 });
     const c = LISTAS[qual], n = { ...e, [c.salto]: (e[c.salto] || 0) + 1 };
     guardar({ ...escolhas, [chave]: n });

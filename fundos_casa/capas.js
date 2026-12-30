@@ -133,6 +133,10 @@ async function nota(imagem, l) {
   let r = (lisa * 0.35 + contraste * 0.3 + detalhe * 0.25 + 0.1) * Math.min(1, contraste * 2.5 + 0.25);
   if (contraste < 0.35) r = Math.min(r, 0.55);
   const texto = limite(desvio / 70) * 0.25 + limite(aresta / 50) * 0.25 + limite((lisos / n) * 3) * 0.2 + limite((alternam / linhas - 0.1) * 3) * 0.3;
-  return limite(r * (1 - limite((texto - 0.35) / 0.65) * 0.38));
+  // Impressao digital da imagem (9x8 cinzentos), para reconhecer versoes quase iguais.
+  const p = await sharp(imagem).removeAlpha().greyscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer();
+  let marca = '';
+  for (let y = 0; y < 8; y++) { let b = 0; for (let x = 0; x < 8; x++) b = b * 2 + (p[y * 9 + x] > p[y * 9 + x + 1] ? 1 : 0); marca += b.toString(16).padStart(2, '0'); }
+  return [Number(limite(r * (1 - limite((texto - 0.35) / 0.65) * 0.38)).toFixed(3)), marca];
 }
 module.exports = { desenhar, prepararLogo, nota, VERSAO };
