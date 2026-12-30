@@ -171,9 +171,22 @@ async function api(req, u) {
   }
   if (!/^(tv|movie)$/.test(tipo || '') || !/^\d{1,10}$/.test(id || '')) throw Object.assign(new Error('Não encontrado.'), { codigo: 404 });
   if (acao === 'titulo' && req.method === 'GET') {
-    const r = await tmdb(`/${tipo}/${id}`, { append_to_response: 'images' });
+    // Em alguns titulos o pedido simples so traz as imagens em ingles; as sem texto pedem-se a parte.
+    const [r, mais] = await Promise.all([
+      tmdb(`/${tipo}/${id}`, { append_to_response: 'images' }),
+      tmdb(`/${tipo}/${id}/images`, { include_image_language: 'null,xx,en,pt' }).catch(() => ({})),
+    ]);
     const e = escolhas[chave];
-    const lista = (r.images?.backdrops || []).filter((b) => RE_IMAGEM.test(b.file_path)).map((b) => ({ f: b.file_path, texto: !!b.iso_639_1 && b.iso_639_1 !== 'xx', l: b.width }));
+    const vistas = new Map();
+    for (const b of [...(mais.backdrops || []), ...(r.images?.backdrops || [])]) {
+      if (RE_IMAGEM.test(b.file_path) && !vistas.has(b.file_path)) vistas.set(b.file_path, { f: b.file_path, texto: !!b.iso_639_1 && !/^xx/i.test(b.iso_639_1), l: b.width });
+    }
+    const lista = [...vistas.values()];
+    // O fundo normal do TMDB esta sempre na lista, em primeiro.
+    if (RE_IMAGEM.test(r.backdrop_path || '')) {
+      const n = lista.findIndex((b) => b.f === r.backdrop_path);
+      lista.unshift(n < 0 ? { f: r.backdrop_path, texto: false, l: 0 } : lista.splice(n, 1)[0]);
+    }
     // Um fundo ja escolhido continua a aparecer mesmo que o TMDB o retire.
     for (const f of e?.fundos || []) if (!lista.some((b) => b.f === f)) lista.unshift({ f, texto: false, l: 0 });
     return { tipo, tmdb: r.id, nome: r.name || r.title, ano: (r.first_air_date || r.release_date || '').slice(0, 4), normal: r.backdrop_path, lista, escolhidos: e?.fundos || [], hoje: e ? fundoDeHoje(e) : null };
