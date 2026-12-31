@@ -5,7 +5,7 @@
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
-const crypto = require('node:crypto')
+const sharp = require('sharp')
 const { Readable, Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
 
@@ -30,7 +30,8 @@ const norm = s => String(s).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowe
 
 let conta = ler(F_CONTA, null)
 let guia = ler(F_GUIA, {}) // id -> [{ i, f, t, d }]
-let streams = {} // id do canal -> { sid, arquivo (dias) }
+const F_STREAMS = path.join(DATA, 'streams.json')
+let streams = ler(F_STREAMS, {}) // guardado: ao reiniciar o Principal esta logo la; id do canal -> { sid, arquivo (dias) }
 let fuso = 'Europe/Lisbon' // o do fornecedor: as horas de texto do Xtream vao nele
 const estado = { ligacao: conta ? 'por verificar' : 'sem dados', guia_em: null, falhas_guia: 0 }
 
@@ -59,7 +60,7 @@ async function ligar(c) {
 
 async function atualizarStreams() {
   if (!conta) return
-  try { streams = await ligar(conta); estado.ligacao = 'ok' }
+  try { streams = await ligar(conta); gravar(F_STREAMS, JSON.stringify(streams)); estado.ligacao = 'ok' }
   // A mensagem do erro pode trazer o endereco, por isso so se guarda o tipo
   catch (e) { estado.ligacao = /^(HTTP \d+|dados recusados|lista de canais invalida)$/.test(e.message) ? e.message : 'servidor sem resposta' }
   console.log(`Xtream: ${estado.ligacao}; canais encontrados: ${Object.keys(streams).length}/${canais.length}`)
@@ -140,17 +141,29 @@ function juntarGuia() {
 }
 
 const ficheiroLogo = k => path.join(LOGOS, k.id + '.png')
+// Reduz o logo e, se "claro" vier definido, passa a branco as partes escuras ate essa fracao da largura (para fundo escuro)
+async function preparar(b, claro) {
+  const img = sharp(b).trim().resize(400, 300, { fit: 'inside', withoutEnlargement: true })
+  if (!claro) return img.png().toBuffer()
+  const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  for (let i = 0; i < data.length; i += 4) {
+    if ((i / 4) % info.width > info.width * claro) continue
+    if (0.21 * data[i] + 0.72 * data[i + 1] + 0.07 * data[i + 2] < 110) data[i] = data[i + 1] = data[i + 2] = 255
+  }
+  return sharp(data, { raw: info }).png().toBuffer()
+}
+
 async function guardarLogos() {
   fs.mkdirSync(LOGOS, { recursive: true })
   let falhas = 0
   for (const k of canais.filter(c => c.logo)) {
     const marca = ficheiroLogo(k) + '.url'
-    try { if (fs.readFileSync(marca, 'utf8') === k.logo) continue } catch {}
+    try { if (fs.readFileSync(marca, 'utf8') === k.logo + (k.claro || '')) continue } catch {}
     try {
       const x = await fetch(k.logo, { headers: { 'User-Agent': 'canais-pt/0.3 (uso pessoal)' }, signal: AbortSignal.timeout(20000) })
       const b = Buffer.from(await x.arrayBuffer())
       if (!x.ok || b.toString('latin1', 1, 4) !== 'PNG') throw new Error()
-      fs.writeFileSync(ficheiroLogo(k), b); fs.writeFileSync(marca, k.logo)
+      fs.writeFileSync(ficheiroLogo(k), await preparar(b, k.claro)); fs.writeFileSync(marca, k.logo + (k.claro || ''))
     } catch { falhas++; console.log('Logo falhou: ' + k.id) }
     await new Promise(r => setTimeout(r, 300))
   }
@@ -312,6 +325,7 @@ const painel = http.createServer(async (req, res) => {
     try {
       streams = await ligar(nova)
       conta = nova
+      gravar(F_STREAMS, JSON.stringify(streams))
       gravar(F_CONTA, JSON.stringify(conta))
       estado.ligacao = 'ok'
       return responder(res, 200, 'text/html; charset=utf-8', pagina('Guardado. Já podes usar a lista na Formuler.'))
