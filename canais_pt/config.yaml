@@ -1,7 +1,7 @@
 name: Canais PT
-version: "0.1.0"
+version: "0.2.0"
 slug: canais_pt
-description: Cria uma lista M3U e um guia de TV certos para os canais portugueses do MyTVOnline, so na rede de casa
+description: Corrige o guia e os logos dos canais portugueses da ligacao Xtream da Formuler, so na rede de casa
 arch:
   - aarch64
   - amd64
@@ -13,6 +13,6 @@ ingress_port: 8099
 ports:
   8090/tcp: 8481
 ports_description:
-  8090/tcp: Lista e guia para a Formuler, so na rede de casa
+  8090/tcp: Ligacao Xtream para a Formuler, so na rede de casa
 panel_icon: mdi:television-guide
 panel_title: Canais PT
