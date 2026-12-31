@@ -5,6 +5,7 @@
 const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
+const crypto = require('node:crypto')
 const sharp = require('sharp')
 const { Readable, Transform } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
@@ -19,19 +20,22 @@ const DIAS_ATRAS = 7 // para os replays
 const F_CONTA = path.join(DATA, 'xtream.json')
 const F_GUIA = path.join(DATA, 'guia.json')
 const LOGOS = path.join(DATA, 'logos')
-const PRINCIPAL = '999001' // categoria criada por esta app, com os canais pela ordem de canais.json
 const canais = JSON.parse(fs.readFileSync(path.join(__dirname, 'canais.json'), 'utf8'))
 
 const ler = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return d } }
 const gravar = (f, t) => { fs.writeFileSync(f + '.tmp', t, { mode: 0o600 }); fs.renameSync(f + '.tmp', f) }
 const esc = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-const norm = s => String(s).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
+// Nome sem o que so diz a qualidade: "PT: TVI FHD", "PT: TVI HD" e "PT: TVI" sao o mesmo canal
+const base = s => String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  .replace(/\([^)]*\)/g, ' ').replace(/\b(uhd|fhd|hd|sd|4k|hevc|h\.?26[45]|raw|(50|60)\s?fps)\b/g, ' ').replace(/[^a-z0-9+:]/g, '')
+const porBase = new Map(canais.flatMap(k => [k.xtream, ...(k.nomes || [])].map(n => [base(n), k.id])))
 
 let conta = ler(F_CONTA, null)
 let guia = ler(F_GUIA, {}) // id -> [{ i, f, t, d }]
-const F_STREAMS = path.join(DATA, 'streams.json')
-let streams = ler(F_STREAMS, {}) // guardado: ao reiniciar o Principal esta logo la; id do canal -> { sid, arquivo (dias) }
+const F_STREAMS = path.join(DATA, 'streams2.json')
+let streams = ler(F_STREAMS, {}) // stream_id -> { id do canal, arquivo (dias) }; guardado para estar pronto ao reiniciar
+let semPar = [] // canais PT do fornecedor que ainda nao estao em canais.json
 let fuso = 'Europe/Lisbon' // o do fornecedor: as horas de texto do Xtream vao nele
 const estado = { ligacao: conta ? 'por verificar' : 'sem dados', guia_em: null, falhas_guia: 0 }
 
@@ -49,13 +53,14 @@ async function ligar(c) {
   if (!Array.isArray(lista)) throw new Error('lista de canais invalida')
   const tz = info?.server_info?.timezone
   try { new Intl.DateTimeFormat('en', { timeZone: tz }); if (tz) fuso = tz } catch {}
-  const porNome = new Map()
+  const pares = {}
+  semPar = []
   for (const s of lista) {
-    const novo = { sid: String(s.stream_id), arquivo: +s.tv_archive === 1 ? +s.tv_archive_duration || 1 : 0 }
-    const tem = porNome.get(norm(s.name)) // nomes repetidos: fica o que tiver replay
-    if (!tem || (!tem.arquivo && novo.arquivo)) porNome.set(norm(s.name), novo)
+    const id = porBase.get(base(s.name))
+    if (id) pares[s.stream_id] = { id, arquivo: +s.tv_archive === 1 ? +s.tv_archive_duration || 1 : 0 }
+    else if (/^\s*PT\s*:/i.test(s.name)) semPar.push(s.name)
   }
-  return Object.fromEntries(canais.map(k => [k.id, porNome.get(norm(k.xtream))]).filter(x => x[1] != null))
+  return pares
 }
 
 async function atualizarStreams() {
@@ -63,10 +68,12 @@ async function atualizarStreams() {
   try { streams = await ligar(conta); gravar(F_STREAMS, JSON.stringify(streams)); estado.ligacao = 'ok' }
   // A mensagem do erro pode trazer o endereco, por isso so se guarda o tipo
   catch (e) { estado.ligacao = /^(HTTP \d+|dados recusados|lista de canais invalida)$/.test(e.message) ? e.message : 'servidor sem resposta' }
-  console.log(`Xtream: ${estado.ligacao}; canais encontrados: ${Object.keys(streams).length}/${canais.length}`)
+  console.log(`Xtream: ${estado.ligacao}; canais corrigidos: ${Object.keys(streams).length}`)
 }
 
 const dataLisboa = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon' }).format(d).split('-').join('/')
+
+const arquivo = k => Math.max(0, ...doCanal(k).map(s => s.arquivo))
 
 async function atualizarGuia() {
   let falhas = 0
@@ -77,7 +84,7 @@ async function atualizarGuia() {
   const um = async k => {
     const tenho = new Set((guia[k.id] || []).map(p => dataLisboa(new Date(p.i * 1000))))
     const novos = new Map()
-    for (const dia of dias.filter(d => d >= hoje || (streams[k.id]?.arquivo && !tenho.has(d)))) for (const bloco of ['00-06', '06-12', '12-18', '18-00']) {
+    for (const dia of dias.filter(d => d >= hoje || (arquivo(k) && !tenho.has(d)))) for (const bloco of ['00-06', '06-12', '12-18', '18-00']) {
       try {
         const j = await pedir(`${EPG}/${k.vodafone}/${dia}/${bloco}`, { Origin: 'https://www.vodafone.pt', Referer: 'https://www.vodafone.pt/' })
         for (const p of j?.result?.objects || []) {
@@ -96,16 +103,17 @@ async function atualizarGuia() {
   console.log(`Guia atualizado; pedidos falhados: ${falhas}`)
 }
 
-const porSid = sid => canais.find(k => streams[k.id]?.sid === String(sid))
+const porSid = sid => canais.find(k => k.id === streams[sid]?.id)
+const doCanal = k => Object.values(streams).filter(s => s.id === k.id)
 const idGuia = k => 'casa.' + k.id // proprio, para nao chocar com os do fornecedor
 const b64 = t => Buffer.from(t, 'utf8').toString('base64')
 const texto = s => new Date(s * 1000).toLocaleString('sv-SE', { timeZone: fuso })
 
-function listagem(k, curta, limite) {
+function listagem(k, sid, curta, limite) {
   const agora = Date.now() / 1000
   let l = guia[k.id] || []
   if (curta) l = l.filter(p => p.f > agora).slice(0, limite)
-  const dias = streams[k.id].arquivo
+  const dias = streams[sid].arquivo
   return { epg_listings: l.map(p => ({
     id: String(p.i), epg_id: '0', title: b64(p.t), lang: 'pt', start: texto(p.i), end: texto(p.f), stop: texto(p.f), description: b64(p.d), channel_id: idGuia(k),
     start_timestamp: String(p.i), stop_timestamp: String(p.f), now_playing: p.i <= agora && p.f > agora ? 1 : 0,
@@ -115,7 +123,7 @@ function listagem(k, curta, limite) {
 
 // Mete os nossos canais no inicio do XMLTV do fornecedor e os programas antes do fim, sem o guardar em memoria
 function juntarGuia() {
-  const nossos = canais.filter(k => streams[k.id] && guia[k.id]?.length)
+  const nossos = canais.filter(k => doCanal(k).length && guia[k.id]?.length)
   const topo = nossos.map(k => `<channel id="${idGuia(k)}"><display-name>${esc(k.nome)}</display-name></channel>\n`).join('')
   const progs = () => nossos.map(k => (guia[k.id] || []).map(p => programa(p, idGuia(k))).join('')).join('')
   let resto = Buffer.alloc(0), feito = false
@@ -143,7 +151,7 @@ function juntarGuia() {
 const ficheiroLogo = k => path.join(LOGOS, k.id + '.png')
 // Reduz o logo e, se "claro" vier definido, passa a branco as partes escuras ate essa fracao da largura (para fundo escuro)
 async function preparar(b, claro) {
-  const img = sharp(b).trim().resize(400, 300, { fit: 'inside', withoutEnlargement: true })
+  const img = sharp(b, { density: 300 }).trim().resize(400, 300, { fit: 'inside', withoutEnlargement: true })
   if (!claro) return img.png().toBuffer()
   const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   for (let i = 0; i < data.length; i += 4) {
@@ -162,7 +170,7 @@ async function guardarLogos() {
     try {
       const x = await fetch(k.logo, { headers: { 'User-Agent': 'canais-pt/0.3 (uso pessoal)' }, signal: AbortSignal.timeout(20000) })
       const b = Buffer.from(await x.arrayBuffer())
-      if (!x.ok || b.toString('latin1', 1, 4) !== 'PNG') throw new Error()
+      if (!x.ok || !/^(.PNG|\s*<(\?xml|svg))/s.test(b.toString('latin1', 0, 60))) throw new Error()
       fs.writeFileSync(ficheiroLogo(k), await preparar(b, k.claro)); fs.writeFileSync(marca, k.logo + (k.claro || ''))
     } catch { falhas++; console.log('Logo falhou: ' + k.id) }
     await new Promise(r => setTimeout(r, 300))
@@ -170,24 +178,13 @@ async function guardarLogos() {
   estado.falhas_logos = falhas
 }
 
-// Poe os canais do Principal a frente, pela ordem certa, e corrige-lhes o logo e o guia
-function arrumar(lista, categoria, host) {
-  const porId = new Map(lista.map(s => [String(s.stream_id), s]))
-  const meus = new Set(Object.values(streams).map(s => s.sid))
-  const principal = []
-  canais.forEach((k, n) => {
-    const s = porId.get(streams[k.id]?.sid)
-    if (!s) return
-    const c = { ...s, num: n + 1, category_id: PRINCIPAL }
-    if (s.category_ids) c.category_ids = [+PRINCIPAL]
-    if (k.logo && fs.existsSync(ficheiroLogo(k))) c.stream_icon = `http://${host}/logo/${k.id}.png`
-    if (k.semguia) c.epg_channel_id = null
-    else if (guia[k.id]?.length) c.epg_channel_id = idGuia(k)
-    principal.push(c)
-  })
-  if (categoria === PRINCIPAL) return principal
-  const resto = lista.filter(s => !meus.has(String(s.stream_id)))
-  return categoria ? resto : [...principal, ...resto.map((s, n) => ({ ...s, num: canais.length + n + 1 }))]
+// Corrige o logo e o guia; nomes, ordem e grupos ficam como vem do fornecedor
+function corrigir(s, host) {
+  const k = porSid(s.stream_id)
+  if (!k) return
+  if (k.logo && fs.existsSync(ficheiroLogo(k))) s.stream_icon = `http://${host}/logo/${k.id}.png?v=${crypto.createHash('md5').update(k.logo).digest('hex').slice(0, 6)}`
+  if (k.semguia) s.epg_channel_id = null
+  else if (guia[k.id]?.length) s.epg_channel_id = idGuia(k)
 }
 
 async function lerCorpo(req) {
@@ -205,17 +202,13 @@ async function xtream(req, res) {
   if (u.pathname === '/player_api.php') {
     const k = porSid(q.get('stream_id'))
     if (k?.semguia && /^get_(short_epg|simple_data_table)$/.test(acao)) return json({ epg_listings: [] })
-    if (k && guia[k.id]?.length && (acao === 'get_short_epg' || acao === 'get_simple_data_table')) return json(listagem(k, acao === 'get_short_epg', +q.get('limit') || 4))
+    if (k && guia[k.id]?.length && (acao === 'get_short_epg' || acao === 'get_simple_data_table')) return json(listagem(k, q.get('stream_id'), acao === 'get_short_epg', +q.get('limit') || 4))
   }
-  const categoria = q.get('category_id')
-  if (acao === 'get_live_streams' && categoria === PRINCIPAL) q.delete('category_id')
   const r = await fetch(`${conta.server}${u.pathname}?${q}`, { headers: { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0' }, signal: AbortSignal.timeout(180000) })
-  if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams' || acao === 'get_live_categories')) {
+  if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams')) {
     const j = await r.json()
     if (acao && Array.isArray(j)) {
-      return json(acao === 'get_live_categories'
-        ? [{ category_id: PRINCIPAL, category_name: 'Principal', parent_id: 0 }, ...j]
-        : arrumar(j, categoria && categoria !== '0' ? categoria : null, req.headers.host))
+      for (const x of j) corrigir(x, req.headers.host)
     } else if (j?.server_info) {
       const [h, p] = (req.headers.host || '').split(':')
       Object.assign(j.server_info, { url: h, port: p || '80', server_protocol: 'http' })
@@ -234,7 +227,7 @@ const programa = (p, id) => `<programme start="${hora(p.i)}" stop="${hora(p.f)}"
 
 const resumo = () => {
   const t = Date.now() / 1000
-  return { ...estado, canais: canais.map(k => ({ nome: k.nome, encontrado: streams[k.id] != null, replay_dias: streams[k.id]?.arquivo ?? null, programas: (guia[k.id] || []).length, agora: (guia[k.id] || []).find(p => p.i <= t && p.f > t)?.t || null })) }
+  return { ...estado, sem_par: semPar, canais: canais.map(k => ({ nome: k.nome, encontrado: doCanal(k).length > 0, versoes: doCanal(k).length, replay_dias: arquivo(k), programas: (guia[k.id] || []).length, agora: (guia[k.id] || []).find(p => p.i <= t && p.f > t)?.t || null })) }
 }
 
 const pagina = aviso => `<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Canais PT</title>
@@ -276,10 +269,11 @@ async function experimentar(id) {
   const ui = j.user_info || {}
   const out = { https: conta.server.startsWith('https:'), fuso, ligacoes: `${ui.active_cons}/${ui.max_connections}`, formatos: ui.allowed_output_formats }
   const k = canais.find(c => c.id === id) || canais[0]
-  const s = streams[k.id]
+  const sid = Object.keys(streams).find(x => streams[x].id === k.id && streams[x].arquivo) || Object.keys(streams).find(x => streams[x].id === k.id)
+  const s = { ...streams[sid], sid }
   const lista = await pedir(`${base}/player_api.php?${q}&action=get_live_streams`)
   const x = lista.find(e => String(e.stream_id) === s.sid)
-  out.lista = { total: lista.length, logo_novo: /\/logo\//.test(x.stream_icon), principal: lista.filter(e => e.category_id === PRINCIPAL).length, primeiros: lista.slice(0, 3).map(e => e.name), guia: x.epg_channel_id }
+  out.lista = { total: lista.length, logo_novo: /\/logo\//.test(x.stream_icon), corrigidos: lista.filter(e => /\/logo\//.test(e.stream_icon)).length, guia: x.epg_channel_id }
   const tab = await pedir(`${base}/player_api.php?${q}&action=get_simple_data_table&stream_id=${s.sid}`)
   const rep = tab.epg_listings.filter(p => p.has_archive && !p.now_playing)
   out.replays_no_guia = rep.length
