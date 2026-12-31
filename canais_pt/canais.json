@@ -1,0 +1,5 @@
+[
+  { "id": "TVI.pt", "nome": "TVI", "xtream": "PT: TVI FHD", "vodafone": 2671, "logo": "https://i.imgur.com/H9AZgJq.png" },
+  { "id": "RTPNoticias.pt", "nome": "RTP Notícias", "xtream": "PT: RTP 3 HD", "vodafone": 7187, "logo": "https://cdn-images.rtp.pt/common/img/channels/logos/color/horizontal/rtpnoticias_2026.png" },
+  { "id": "NewsNow.pt", "nome": "NOW", "xtream": "PT: NOW FHD", "vodafone": 8711, "logo": "https://i.imgur.com/e1S1M6H.png" }
+]
