@@ -150,8 +150,17 @@ function juntarGuia() {
 
 const ficheiroLogo = k => path.join(LOGOS, k.id + '.png')
 // Reduz o logo e, se "claro" vier definido, passa a branco as partes escuras ate essa fracao da largura (para fundo escuro)
-async function preparar(b, claro) {
+async function preparar(b, claro, semfundo) {
   const img = sharp(b, { density: 300 }).trim().resize(400, 300, { fit: 'inside', withoutEnlargement: true })
+  if (semfundo) { // logo de uma cor sobre branco: o branco passa a transparente
+    const { data, info } = await sharp(b).flatten({ background: '#fff' }).trim().resize(400, 300, { fit: 'inside', withoutEnlargement: true }).toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    for (let i = 0; i < data.length; i += 4) {
+      const a = 255 - Math.min(data[i], data[i + 1], data[i + 2])
+      for (let c = 0; c < 3 && a; c++) data[i + c] = Math.max(0, Math.round(255 - (255 - data[i + c]) * 255 / a))
+      data[i + 3] = a
+    }
+    return sharp(data, { raw: info }).png().toBuffer()
+  }
   if (!claro) return img.png().toBuffer()
   const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   for (let i = 0; i < data.length; i += 4) {
@@ -166,12 +175,12 @@ async function guardarLogos() {
   let falhas = 0
   for (const k of canais.filter(c => c.logo)) {
     const marca = ficheiroLogo(k) + '.url'
-    try { if (fs.readFileSync(marca, 'utf8') === k.logo + (k.claro || '')) continue } catch {}
+    try { if (fs.readFileSync(marca, 'utf8') === k.logo + (k.claro || '') + (k.semfundo ? 'sf' : '')) continue } catch {}
     try {
       const x = await fetch(k.logo, { headers: { 'User-Agent': 'canais-pt/0.3 (uso pessoal)' }, signal: AbortSignal.timeout(20000) })
       const b = Buffer.from(await x.arrayBuffer())
       if (!x.ok || !/^(.PNG|\s*<(\?xml|svg))/s.test(b.toString('latin1', 0, 60))) throw new Error()
-      fs.writeFileSync(ficheiroLogo(k), await preparar(b, k.claro)); fs.writeFileSync(marca, k.logo + (k.claro || ''))
+      fs.writeFileSync(ficheiroLogo(k), await preparar(b, k.claro, k.semfundo)); fs.writeFileSync(marca, k.logo + (k.claro || '') + (k.semfundo ? 'sf' : ''))
     } catch { falhas++; console.log('Logo falhou: ' + k.id) }
     await new Promise(r => setTimeout(r, 300))
   }
@@ -281,7 +290,7 @@ const lan = http.createServer((req, res) => {
 })
 
 // Prova real, pela propria app: abre a emissao e um replay e mede. Nunca devolve enderecos nem dados da conta.
-async function experimentar(id) {
+async function experimentar(id, todas) {
   const base = `http://127.0.0.1:${PORTA_LAN}`
   const q = new URLSearchParams({ username: conta.user, password: conta.pass })
   const j = await pedir(`${base}/player_api.php?${q}`)
@@ -296,6 +305,7 @@ async function experimentar(id) {
   const tab = await pedir(`${base}/player_api.php?${q}&action=get_simple_data_table&stream_id=${s.sid}`)
   const rep = tab.epg_listings.filter(p => p.has_archive && !p.now_playing)
   out.replays_no_guia = rep.length
+  if (todas) out.versoes = lista.filter(e => streams[e.stream_id]?.id === k.id).map(e => ({ nome: e.name, sid: String(e.stream_id) }))
   if (+ui.max_connections - +ui.active_cons < 1) return { ...out, video: 'nao testado: sem ligacoes livres' }
   const cred = `${encodeURIComponent(conta.user)}/${encodeURIComponent(conta.pass)}`
   const abrir = async url => {
@@ -306,6 +316,10 @@ async function experimentar(id) {
       if (r.body) for await (const b of r.body) { if (sinc === null) sinc = b[0] === 0x47; n += b.length; if (n > 5e5) break }
       return { http: r.status, tipo: r.headers.get('content-type'), video_ts: sinc, bytes: n, ms: Date.now() - t0 }
     } catch { return { erro: 'falhou', ms: Date.now() - t0 } } finally { clearTimeout(t); c.abort() }
+  }
+  if (todas) {
+    for (const v of out.versoes) { Object.assign(v, await abrir(`${conta.server}/live/${cred}/${v.sid}.ts`)); await new Promise(r => setTimeout(r, 2500)) }
+    return out
   }
   out.direto_sem_app = await abrir(`${conta.server}/live/${cred}/${s.sid}.ts`)
   await new Promise(r => setTimeout(r, 3000))
@@ -323,8 +337,8 @@ const painel = http.createServer(async (req, res) => {
   const p = req.url.split('?')[0]
   if (req.method === 'GET' && p === '/estado') return responder(res, 200, 'application/json', JSON.stringify(resumo()))
   if (req.method === 'GET' && p === '/experimentar') {
-    const id = new URLSearchParams(req.url.split('?')[1]).get('canal')
-    try { return responder(res, 200, 'application/json', JSON.stringify(await experimentar(id))) } catch { return responder(res, 502, 'application/json', '{"erro":"falhou"}') }
+    const qs = new URLSearchParams(req.url.split('?')[1]), id = qs.get('canal')
+    try { return responder(res, 200, 'application/json', JSON.stringify(await experimentar(id, qs.get('todas')))) } catch { return responder(res, 502, 'application/json', '{"erro":"falhou"}') }
   }
   if (req.method === 'GET' && p === '/') return responder(res, 200, 'text/html; charset=utf-8', pagina())
   if (req.method === 'POST' && p === '/guardar') {

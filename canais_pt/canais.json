@@ -11,7 +11,7 @@
   {"id": "SICMulher.pt", "nome": "SIC Mulher FHD", "xtream": "PT: SIC Mulher FHD", "vodafone": 2936, "logo": "https://upload.wikimedia.org/wikipedia/en/c/c4/Sicmulher.png"},
   {"id": "Canal11.pt", "nome": "CANAL 11 FHD", "xtream": "PT: CANAL 11 FHD", "vodafone": 5585, "logo": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/portugal/canal11-pt.png"},
   {"id": "VPlusTVI.pt", "nome": "V+ TVI FHD", "xtream": "PT: V+ TVI FHD", "vodafone": 8399, "logo": "https://i.imgur.com/HHHCHCT.png"},
-  {"id": "PortoCanal.pt", "nome": "Porto Canal FHD", "xtream": "PT: Porto Canal FHD", "vodafone": 2768, "logo": "https://i.imgur.com/DwziwMY.png"},
+  {"id": "PortoCanal.pt", "nome": "Porto Canal FHD", "xtream": "PT: Porto Canal FHD", "vodafone": 2768, "logo": "https://i.imgur.com/DwziwMY.png", "semfundo": true},
   {"id": "ABolaTV.pt", "nome": "A Bola TV HD ʰᵉᵛᶜ", "xtream": "PT: A Bola TV HD ʰᵉᵛᶜ", "vodafone": 5583, "logo": "https://i.imgur.com/IP1NWeA.png"},
   {"id": "SICCaras.pt", "nome": "SIC Caras FHD", "xtream": "PT: SIC Caras FHD", "vodafone": 2937, "logo": "https://i.imgur.com/di3sIto.png"},
   {"id": "SICRadical.pt", "nome": "SIC Radical FHD", "xtream": "PT: SIC Radical FHD", "vodafone": 2915, "logo": "https://i.imgur.com/6g0obyk.png"},
