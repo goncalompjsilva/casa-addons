@@ -187,6 +187,20 @@ function corrigir(s, host) {
   else if (guia[k.id]?.length) s.epg_channel_id = idGuia(k)
 }
 
+// TEMPORARIO: junta os 100 canais por ordem num grupo, so enquanto se enchem os favoritos da box
+const ORDEM = JSON.parse(fs.readFileSync(path.join(__dirname, 'ordem.json'), 'utf8'))
+const nomeExato = s => String(s).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
+function porOrdem(lista, cat) {
+  const m = new Map()
+  for (const s of lista) { const n = nomeExato(s.name), t = m.get(n); if (!t || (+t.tv_archive !== 1 && +s.tv_archive === 1)) m.set(n, s) }
+  const p = ORDEM.map(n => m.get(nomeExato(n))).filter(Boolean)
+  const ids = new Set(p)
+  p.forEach((s, i) => { s.num = i + 1; s.category_id = '999001'; if (s.category_ids) s.category_ids = [999001] })
+  if (cat === '999001') return p
+  const resto = lista.filter(s => !ids.has(s))
+  return cat && cat !== '0' ? resto : [...p, ...resto]
+}
+
 async function lerCorpo(req) {
   let t = ''
   for await (const b of req) { t += b; if (t.length > 5000) throw new Error('grande demais') }
@@ -204,11 +218,15 @@ async function xtream(req, res) {
     if (k?.semguia && /^get_(short_epg|simple_data_table)$/.test(acao)) return json({ epg_listings: [] })
     if (k && guia[k.id]?.length && (acao === 'get_short_epg' || acao === 'get_simple_data_table')) return json(listagem(k, q.get('stream_id'), acao === 'get_short_epg', +q.get('limit') || 4))
   }
+  const cat = q.get('category_id')
+  if (acao === 'get_live_streams' && cat === '999001') q.delete('category_id')
   const r = await fetch(`${conta.server}${u.pathname}?${q}`, { headers: { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0' }, signal: AbortSignal.timeout(180000) })
-  if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams')) {
+  if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams' || acao === 'get_live_categories')) {
     const j = await r.json()
     if (acao && Array.isArray(j)) {
+      if (acao === 'get_live_categories') return json([{ category_id: '999001', category_name: 'TEMP', parent_id: 0 }, ...j])
       for (const x of j) corrigir(x, req.headers.host)
+      return json(porOrdem(j, cat))
     } else if (j?.server_info) {
       const [h, p] = (req.headers.host || '').split(':')
       Object.assign(j.server_info, { url: h, port: p || '80', server_protocol: 'http' })
