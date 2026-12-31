@@ -148,6 +148,7 @@ function juntarGuia() {
   })
 }
 
+const marcaLogo = k => k.logo + (k.claro || '') + (k.semfundo ? 'sf' : '') // muda quando o logo muda, para a box o voltar a buscar
 const ficheiroLogo = k => path.join(LOGOS, k.id + '.png')
 // Reduz o logo e, se "claro" vier definido, passa a branco as partes escuras ate essa fracao da largura (para fundo escuro)
 async function preparar(b, claro, semfundo) {
@@ -175,12 +176,12 @@ async function guardarLogos() {
   let falhas = 0
   for (const k of canais.filter(c => c.logo)) {
     const marca = ficheiroLogo(k) + '.url'
-    try { if (fs.readFileSync(marca, 'utf8') === k.logo + (k.claro || '') + (k.semfundo ? 'sf' : '')) continue } catch {}
+    try { if (fs.readFileSync(marca, 'utf8') === marcaLogo(k)) continue } catch {}
     try {
       const x = await fetch(k.logo, { headers: { 'User-Agent': 'canais-pt/0.3 (uso pessoal)' }, signal: AbortSignal.timeout(20000) })
       const b = Buffer.from(await x.arrayBuffer())
       if (!x.ok || !/^(.PNG|\s*<(\?xml|svg))/s.test(b.toString('latin1', 0, 60))) throw new Error()
-      fs.writeFileSync(ficheiroLogo(k), await preparar(b, k.claro, k.semfundo)); fs.writeFileSync(marca, k.logo + (k.claro || '') + (k.semfundo ? 'sf' : ''))
+      fs.writeFileSync(ficheiroLogo(k), await preparar(b, k.claro, k.semfundo)); fs.writeFileSync(marca, marcaLogo(k))
     } catch { falhas++; console.log('Logo falhou: ' + k.id) }
     await new Promise(r => setTimeout(r, 300))
   }
@@ -191,25 +192,9 @@ async function guardarLogos() {
 function corrigir(s, host) {
   const k = porSid(s.stream_id)
   if (!k) return
-  if (k.logo && fs.existsSync(ficheiroLogo(k))) s.stream_icon = `http://${host}/logo/${k.id}.png?v=${crypto.createHash('md5').update(k.logo).digest('hex').slice(0, 6)}`
+  if (k.logo && fs.existsSync(ficheiroLogo(k))) s.stream_icon = `http://${host}/logo/${k.id}.png?v=${crypto.createHash('md5').update(marcaLogo(k)).digest('hex').slice(0, 6)}`
   if (k.semguia) s.epg_channel_id = null
   else if (guia[k.id]?.length) s.epg_channel_id = idGuia(k)
-}
-
-// TEMPORARIO: junta os 100 canais por ordem num grupo, so enquanto se enchem os favoritos da box
-const ORDEM = JSON.parse(fs.readFileSync(path.join(__dirname, 'ordem.json'), 'utf8'))
-const nomeExato = s => String(s).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
-let corridas = ''
-function porOrdem(lista, cat) {
-  const m = new Map()
-  for (const s of lista) { const n = nomeExato(s.name), t = m.get(n); if (!t || (+t.tv_archive !== 1 && +s.tv_archive === 1)) m.set(n, s) }
-  const p = ORDEM.map(n => m.get(nomeExato(n))).filter(Boolean)
-  const tv = String(m.get(nomeExato('PT: RTP 1 FHD'))?.category_id), sp = String(m.get(nomeExato('PT: Sport TV 7 FHD'))?.category_id)
-  const ids = new Set(p)
-  p.forEach((s, i) => { s.num = i + 1; if (![tv, sp].includes(String(s.category_id))) { s.category_id = sp; if (s.category_ids) s.category_ids = [+sp] } })
-  corridas = p.map(s => String(s.category_id) === tv ? 'C' : 'S').join('')
-  const tudo = [...p, ...lista.filter(s => !ids.has(s)).map(s => ({ ...s, num: +s.num + 200 }))]
-  return cat && cat !== '0' ? tudo.filter(s => String(s.category_id) === cat) : tudo
 }
 
 async function lerCorpo(req) {
@@ -229,14 +214,11 @@ async function xtream(req, res) {
     if (k?.semguia && /^get_(short_epg|simple_data_table)$/.test(acao)) return json({ epg_listings: [] })
     if (k && guia[k.id]?.length && (acao === 'get_short_epg' || acao === 'get_simple_data_table')) return json(listagem(k, q.get('stream_id'), acao === 'get_short_epg', +q.get('limit') || 4))
   }
-  const cat = q.get('category_id')
-  if (acao === 'get_live_streams') q.delete('category_id')
   const r = await fetch(`${conta.server}${u.pathname}?${q}`, { headers: { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0' }, signal: AbortSignal.timeout(180000) })
   if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams')) {
     const j = await r.json()
     if (acao && Array.isArray(j)) {
       for (const x of j) corrigir(x, req.headers.host)
-      return json(porOrdem(j, cat))
     } else if (j?.server_info) {
       const [h, p] = (req.headers.host || '').split(':')
       Object.assign(j.server_info, { url: h, port: p || '80', server_protocol: 'http' })
@@ -255,7 +237,7 @@ const programa = (p, id) => `<programme start="${hora(p.i)}" stop="${hora(p.f)}"
 
 const resumo = () => {
   const t = Date.now() / 1000
-  return { ...estado, corridas, sem_par: semPar, canais: canais.map(k => ({ nome: k.nome, encontrado: doCanal(k).length > 0, versoes: doCanal(k).length, replay_dias: arquivo(k), programas: (guia[k.id] || []).length, agora: (guia[k.id] || []).find(p => p.i <= t && p.f > t)?.t || null })) }
+  return { ...estado, sem_par: semPar, canais: canais.map(k => ({ nome: k.nome, encontrado: doCanal(k).length > 0, versoes: doCanal(k).length, replay_dias: arquivo(k), programas: (guia[k.id] || []).length, agora: (guia[k.id] || []).find(p => p.i <= t && p.f > t)?.t || null })) }
 }
 
 const pagina = aviso => `<!doctype html><html lang="pt"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Canais PT</title>
