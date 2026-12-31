@@ -197,6 +197,22 @@ function corrigir(s, host) {
   else if (guia[k.id]?.length) s.epg_channel_id = idGuia(k)
 }
 
+// Estes canais foram marcados nos favoritos da box dentro do Portugal Sports. A Formuler liga o favorito ao grupo,
+// por isso tem de continuar la: se voltarem ao grupo de origem, os favoritos deixam de funcionar.
+const NO_DESPORTO = ['US: NBA TV HD', 'US: WWE HD', 'UFC Live HD', 'US: MLB Network HD', 'US: NFL Network HD', 'UK: Sky Sports Premier League FHD', 'UK: Sky Sports F1 UHD', 'US: ESPN HD', 'US: ESPN 2 HD', 'US: Tennis Channel HD', 'FR: L\'Équipe 21 FHD']
+const nomeExato = s => String(s).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
+function manterNoDesporto(lista) {
+  const destino = lista.find(s => nomeExato(s.name) === 'pt: sport tv 7 fhd')?.category_id
+  if (destino == null) return
+  for (const n of NO_DESPORTO.map(nomeExato)) {
+    const iguais = lista.filter(s => nomeExato(s.name) === n)
+    const s = iguais.find(x => +x.tv_archive === 1) || iguais[0]
+    if (!s) continue
+    s.category_id = destino
+    if (s.category_ids) s.category_ids = [+destino]
+  }
+}
+
 async function lerCorpo(req) {
   let t = ''
   for await (const b of req) { t += b; if (t.length > 5000) throw new Error('grande demais') }
@@ -214,11 +230,15 @@ async function xtream(req, res) {
     if (k?.semguia && /^get_(short_epg|simple_data_table)$/.test(acao)) return json({ epg_listings: [] })
     if (k && guia[k.id]?.length && (acao === 'get_short_epg' || acao === 'get_simple_data_table')) return json(listagem(k, q.get('stream_id'), acao === 'get_short_epg', +q.get('limit') || 4))
   }
+  const grupo = q.get('category_id')
+  if (acao === 'get_live_streams') q.delete('category_id') // a lista vem inteira e filtra-se depois de mover os canais
   const r = await fetch(`${conta.server}${u.pathname}?${q}`, { headers: { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0' }, signal: AbortSignal.timeout(180000) })
   if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams')) {
     const j = await r.json()
     if (acao && Array.isArray(j)) {
       for (const x of j) corrigir(x, req.headers.host)
+      manterNoDesporto(j)
+      if (grupo && grupo !== '0') return json(j.filter(x => String(x.category_id) === grupo))
     } else if (j?.server_info) {
       const [h, p] = (req.headers.host || '').split(':')
       Object.assign(j.server_info, { url: h, port: p || '80', server_protocol: 'http' })
