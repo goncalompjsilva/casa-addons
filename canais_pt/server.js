@@ -18,7 +18,8 @@ const DIAS = 3 // de hoje para a frente
 const DIAS_ATRAS = 7 // para os replays
 const F_CONTA = path.join(DATA, 'xtream.json')
 const F_GUIA = path.join(DATA, 'guia.json')
-const F_SEGREDO = path.join(DATA, 'segredo')
+const LOGOS = path.join(DATA, 'logos')
+const PRINCIPAL = '999001' // categoria criada por esta app, com os canais pela ordem de canais.json
 const canais = JSON.parse(fs.readFileSync(path.join(__dirname, 'canais.json'), 'utf8'))
 
 const ler = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return d } }
@@ -26,13 +27,6 @@ const gravar = (f, t) => { fs.writeFileSync(f + '.tmp', t, { mode: 0o600 }); fs.
 const esc = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const norm = s => String(s).normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
-
-let segredo = ''
-try { segredo = fs.readFileSync(F_SEGREDO, 'utf8').trim() } catch {}
-if (!segredo) {
-  segredo = [...crypto.randomBytes(12)].map(b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('')
-  gravar(F_SEGREDO, segredo)
-}
 
 let conta = ler(F_CONTA, null)
 let guia = ler(F_GUIA, {}) // id -> [{ i, f, t, d }]
@@ -55,7 +49,11 @@ async function ligar(c) {
   const tz = info?.server_info?.timezone
   try { new Intl.DateTimeFormat('en', { timeZone: tz }); if (tz) fuso = tz } catch {}
   const porNome = new Map()
-  for (const s of lista) if (!porNome.has(norm(s.name))) porNome.set(norm(s.name), { sid: String(s.stream_id), arquivo: +s.tv_archive === 1 ? +s.tv_archive_duration || 1 : 0 })
+  for (const s of lista) {
+    const novo = { sid: String(s.stream_id), arquivo: +s.tv_archive === 1 ? +s.tv_archive_duration || 1 : 0 }
+    const tem = porNome.get(norm(s.name)) // nomes repetidos: fica o que tiver replay
+    if (!tem || (!tem.arquivo && novo.arquivo)) porNome.set(norm(s.name), novo)
+  }
   return Object.fromEntries(canais.map(k => [k.id, porNome.get(norm(k.xtream))]).filter(x => x[1] != null))
 }
 
@@ -71,13 +69,14 @@ const dataLisboa = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lis
 
 async function atualizarGuia() {
   let falhas = 0
+  const fila = canais.filter(k => k.vodafone)
   const agora = Date.now()
   const dias = [...new Set(Array.from({ length: DIAS_ATRAS + DIAS }, (_, n) => dataLisboa(new Date(agora + (n - DIAS_ATRAS) * 864e5))))]
   const hoje = dataLisboa(new Date(agora))
-  for (const k of canais) {
+  const um = async k => {
     const tenho = new Set((guia[k.id] || []).map(p => dataLisboa(new Date(p.i * 1000))))
     const novos = new Map()
-    for (const dia of dias.filter(d => d >= hoje || !tenho.has(d))) for (const bloco of ['00-06', '06-12', '12-18', '18-00']) {
+    for (const dia of dias.filter(d => d >= hoje || (streams[k.id]?.arquivo && !tenho.has(d)))) for (const bloco of ['00-06', '06-12', '12-18', '18-00']) {
       try {
         const j = await pedir(`${EPG}/${k.vodafone}/${dia}/${bloco}`, { Origin: 'https://www.vodafone.pt', Referer: 'https://www.vodafone.pt/' })
         for (const p of j?.result?.objects || []) {
@@ -89,21 +88,11 @@ async function atualizarGuia() {
     for (const p of guia[k.id] || []) if (![...novos.values()].some(n => n.i < p.f && n.f > p.i)) novos.set(p.i, p)
     guia[k.id] = [...novos.values()].filter(p => p.f * 1000 > agora - (DIAS_ATRAS + 1) * 864e5).sort((a, b) => a.i - b.i)
   }
+  await Promise.all([1, 2, 3, 4].map(async () => { while (fila.length) await um(fila.shift()) }))
   gravar(F_GUIA, JSON.stringify(guia))
   estado.guia_em = new Date().toISOString()
   estado.falhas_guia = falhas
   console.log(`Guia atualizado; pedidos falhados: ${falhas}`)
-}
-
-function m3u(host) {
-  const u = `http://${host}/${segredo}/guia.xml`
-  const l = [`#EXTM3U url-tvg="${u}" x-tvg-url="${u}"`]
-  for (const k of canais) {
-    if (!conta || streams[k.id] == null) continue
-    l.push(`#EXTINF:-1 tvg-id="${k.id}" tvg-name="${k.nome}" tvg-logo="${k.logo}" group-title="Portugal",${k.nome}`)
-    l.push(`${conta.server}/live/${encodeURIComponent(conta.user)}/${encodeURIComponent(conta.pass)}/${streams[k.id].sid}.ts`)
-  }
-  return l.join('\n') + '\n'
 }
 
 const porSid = sid => canais.find(k => streams[k.id]?.sid === String(sid))
@@ -125,8 +114,8 @@ function listagem(k, curta, limite) {
 
 // Mete os nossos canais no inicio do XMLTV do fornecedor e os programas antes do fim, sem o guardar em memoria
 function juntarGuia() {
-  const nossos = canais.filter(k => streams[k.id])
-  const topo = nossos.map(k => `<channel id="${idGuia(k)}"><display-name>${esc(k.nome)}</display-name><icon src="${esc(k.logo)}"/></channel>\n`).join('')
+  const nossos = canais.filter(k => streams[k.id] && guia[k.id]?.length)
+  const topo = nossos.map(k => `<channel id="${idGuia(k)}"><display-name>${esc(k.nome)}</display-name></channel>\n`).join('')
   const progs = () => nossos.map(k => (guia[k.id] || []).map(p => programa(p, idGuia(k))).join('')).join('')
   let resto = Buffer.alloc(0), feito = false
   return new Transform({
@@ -150,6 +139,44 @@ function juntarGuia() {
   })
 }
 
+const ficheiroLogo = k => path.join(LOGOS, k.id + '.png')
+async function guardarLogos() {
+  fs.mkdirSync(LOGOS, { recursive: true })
+  let falhas = 0
+  for (const k of canais.filter(c => c.logo)) {
+    const marca = ficheiroLogo(k) + '.url'
+    try { if (fs.readFileSync(marca, 'utf8') === k.logo) continue } catch {}
+    try {
+      const x = await fetch(k.logo, { headers: { 'User-Agent': 'canais-pt/0.3 (uso pessoal)' }, signal: AbortSignal.timeout(20000) })
+      const b = Buffer.from(await x.arrayBuffer())
+      if (!x.ok || b.toString('latin1', 1, 4) !== 'PNG') throw new Error()
+      fs.writeFileSync(ficheiroLogo(k), b); fs.writeFileSync(marca, k.logo)
+    } catch { falhas++; console.log('Logo falhou: ' + k.id) }
+    await new Promise(r => setTimeout(r, 300))
+  }
+  estado.falhas_logos = falhas
+}
+
+// Poe os canais do Principal a frente, pela ordem certa, e corrige-lhes o logo e o guia
+function arrumar(lista, categoria, host) {
+  const porId = new Map(lista.map(s => [String(s.stream_id), s]))
+  const meus = new Set(Object.values(streams).map(s => s.sid))
+  const principal = []
+  canais.forEach((k, n) => {
+    const s = porId.get(streams[k.id]?.sid)
+    if (!s) return
+    const c = { ...s, num: n + 1, category_id: PRINCIPAL }
+    if (s.category_ids) c.category_ids = [+PRINCIPAL]
+    if (k.logo && fs.existsSync(ficheiroLogo(k))) c.stream_icon = `http://${host}/logo/${k.id}.png`
+    if (k.semguia) c.epg_channel_id = null
+    else if (guia[k.id]?.length) c.epg_channel_id = idGuia(k)
+    principal.push(c)
+  })
+  if (categoria === PRINCIPAL) return principal
+  const resto = lista.filter(s => !meus.has(String(s.stream_id)))
+  return categoria ? resto : [...principal, ...resto.map((s, n) => ({ ...s, num: canais.length + n + 1 }))]
+}
+
 async function lerCorpo(req) {
   let t = ''
   for await (const b of req) { t += b; if (t.length > 5000) throw new Error('grande demais') }
@@ -164,16 +191,18 @@ async function xtream(req, res) {
   const json = o => responder(res, 200, 'application/json', JSON.stringify(o))
   if (u.pathname === '/player_api.php') {
     const k = porSid(q.get('stream_id'))
+    if (k?.semguia && /^get_(short_epg|simple_data_table)$/.test(acao)) return json({ epg_listings: [] })
     if (k && guia[k.id]?.length && (acao === 'get_short_epg' || acao === 'get_simple_data_table')) return json(listagem(k, acao === 'get_short_epg', +q.get('limit') || 4))
   }
+  const categoria = q.get('category_id')
+  if (acao === 'get_live_streams' && categoria === PRINCIPAL) q.delete('category_id')
   const r = await fetch(`${conta.server}${u.pathname}?${q}`, { headers: { 'User-Agent': req.headers['user-agent'] || 'Mozilla/5.0' }, signal: AbortSignal.timeout(180000) })
-  if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams')) {
+  if (u.pathname === '/player_api.php' && r.ok && (!acao || acao === 'get_live_streams' || acao === 'get_live_categories')) {
     const j = await r.json()
     if (acao && Array.isArray(j)) {
-      for (const s of j) {
-        const k = porSid(s.stream_id)
-        if (k) { s.stream_icon = k.logo; if (guia[k.id]?.length) s.epg_channel_id = idGuia(k) }
-      }
+      return json(acao === 'get_live_categories'
+        ? [{ category_id: PRINCIPAL, category_name: 'Principal', parent_id: 0 }, ...j]
+        : arrumar(j, categoria && categoria !== '0' ? categoria : null, req.headers.host))
     } else if (j?.server_info) {
       const [h, p] = (req.headers.host || '').split(':')
       Object.assign(j.server_info, { url: h, port: p || '80', server_protocol: 'http' })
@@ -189,14 +218,6 @@ async function xtream(req, res) {
 
 const hora = s => new Date(s * 1000).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000'
 const programa = (p, id) => `<programme start="${hora(p.i)}" stop="${hora(p.f)}" channel="${id}"><title lang="pt">${esc(p.t)}</title>${p.d ? `<desc lang="pt">${esc(p.d)}</desc>` : ''}</programme>\n`
-function xmltv() {
-  const l = ['<?xml version="1.0" encoding="UTF-8"?>', '<tv generator-info-name="canais-pt">']
-  for (const k of canais) l.push(`<channel id="${k.id}"><display-name>${esc(k.nome)}</display-name><icon src="${esc(k.logo)}"/></channel>`)
-  for (const k of canais) for (const p of guia[k.id] || []) {
-    l.push(programa(p, k.id))
-  }
-  return l.join('\n') + '\n</tv>\n'
-}
 
 const resumo = () => {
   const t = Date.now() / 1000
@@ -211,9 +232,7 @@ const pagina = aviso => `<!doctype html><html lang="pt"><meta charset="utf-8"><m
 <h2>Dados do Xtream</h2><p>Ficam guardados só neste Raspberry Pi.</p>
 <form method="post" action="guardar" autocomplete="off"><label>Servidor (com http:// e porta)<input name="server" required placeholder="http://exemplo.com:8080"></label>
 <label>Utilizador<input name="user" required></label><label>Password<input name="pass" type="password" required autocomplete="new-password"></label><button>Guardar e verificar</button></form>
-<h2>Endereço para a Formuler</h2><p>Portal URL: <code id="portal"></code>, com o mesmo utilizador e a mesma password.</p><p>Lista de teste: <code class="u" data-f="lista.m3u"></code></p><p>Guia: <code class="u" data-f="guia.xml"></code></p>
-<p>Não partilhes o endereço da lista: dá acesso aos teus dados do Xtream.</p>
-<script>const h=/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(location.hostname)?location.hostname:'IP-DO-RASPBERRY';document.getElementById('portal').textContent='http://'+h+':8481';document.querySelectorAll('.u').forEach(e=>e.textContent='http://'+h+':8481/${segredo}/'+e.dataset.f)</script></html>`
+<h2>Endereço para a Formuler</h2><p>Portal URL: <code id="portal"></code>, com o mesmo utilizador e a mesma password.</p><script>const h=/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(location.hostname)?location.hostname:'IP-DO-RASPBERRY';document.getElementById('portal').textContent='http://'+h+':8481';</script></html>`
 
 const responder = (res, cod, tipo, corpo) => { res.writeHead(cod, { 'Content-Type': tipo, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(corpo) }
 
@@ -223,8 +242,11 @@ const lan = http.createServer((req, res) => {
     return xtream(req, res).catch(() => res.headersSent ? res.destroy() : responder(res, 502, 'text/plain', ''))
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return responder(res, 405, 'text/plain', '')
-  if (p === `/${segredo}/lista.m3u` && /^[\w.:\-[\]]+$/.test(req.headers.host || '')) return responder(res, 200, 'audio/x-mpegurl; charset=utf-8', m3u(req.headers.host))
-  if (p === `/${segredo}/guia.xml`) return responder(res, 200, 'application/xml; charset=utf-8', xmltv())
+  const l = p.match(/^\/logo\/([\w.]+)\.png$/)
+  const comLogo = l && canais.find(k => k.id === l[1])
+  if (comLogo) {
+    try { const b = fs.readFileSync(ficheiroLogo(comLogo)); res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400' }); return res.end(b) } catch {}
+  }
   // Emissao, replays, filmes e series: a box vai buscar diretamente ao fornecedor
   if (conta && /^\/(live|movie|series|timeshift|streaming|hls|[^/]+\/[^/]+\/\d+)(\/|\.|$)/.test(p)) {
     res.writeHead(302, { Location: conta.server + req.url, 'Cache-Control': 'no-store' })
@@ -244,7 +266,7 @@ async function experimentar(id) {
   const s = streams[k.id]
   const lista = await pedir(`${base}/player_api.php?${q}&action=get_live_streams`)
   const x = lista.find(e => String(e.stream_id) === s.sid)
-  out.lista = { total: lista.length, logo_novo: x.stream_icon === k.logo, guia: x.epg_channel_id }
+  out.lista = { total: lista.length, logo_novo: /\/logo\//.test(x.stream_icon), principal: lista.filter(e => e.category_id === PRINCIPAL).length, primeiros: lista.slice(0, 3).map(e => e.name), guia: x.epg_channel_id }
   const tab = await pedir(`${base}/player_api.php?${q}&action=get_simple_data_table&stream_id=${s.sid}`)
   const rep = tab.epg_listings.filter(p => p.has_archive && !p.now_playing)
   out.replays_no_guia = rep.length
@@ -301,6 +323,6 @@ const painel = http.createServer(async (req, res) => {
 lan.listen(PORTA_LAN)
 painel.listen(PORTA_PAGINA)
 console.log('Canais PT a correr')
-const ciclo = async () => { await atualizarStreams(); await atualizarGuia().catch(() => console.log('Guia: falhou')) }
+const ciclo = async () => { await atualizarStreams(); await guardarLogos().catch(() => console.log('Logos: falhou')); await atualizarGuia().catch(() => console.log('Guia: falhou')) }
 ciclo()
 setInterval(ciclo, 6 * 36e5)
